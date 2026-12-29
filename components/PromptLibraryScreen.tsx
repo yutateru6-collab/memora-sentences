@@ -1,3 +1,4 @@
+import { copyInstructions, EXTERNAL_AI_OPTIONS } from '../lib/externalAi';
 import { questionInstructions, readingJsonExample, readingTargets, READING_LEVELS, READING_LENGTHS } from '../lib/readingPrompt';
 
 import React, { useState, useCallback } from 'react';
@@ -1149,6 +1150,8 @@ const CustomPromptCard: React.FC<{ T: Theme; onNavigateToPasteJSON?: (personas: 
     const [depth, setDepth] = useState(3);
     const [paragraphs, setParagraphs] = useState(4);
     const [copied, setCopied] = useState(false);
+    const [manualPrompt, setManualPrompt] = useState('');
+    const targets = readingTargets(length);
     const [explanationLevel, setExplanationLevel] = useState(3);
     
     const [personas, setPersonas] = useState([
@@ -1316,7 +1319,7 @@ ${questionInstructions(length)}
 文章の長さ: 約${length}語
 言語と表現
 言語: 英語。
-英語レベル: ${level}※必ずその英検レベルの難易度を守ること。特に単語を難しくしすぎないこと。
+英語レベル: ${level}。本文と設問の語彙・文法を、このレベルに合わせてください。
 
 解説キャラクター設定:
 ${personaDescriptions}
@@ -1335,12 +1338,20 @@ ${levelInstruction}
         return prompt;
     }, [topic, level, length, depth, paragraphs, exampleKeyword, personas, explanationLevel]);
 
-    const handleCopy = () => {
+    React.useEffect(() => {
+        setCopied(false);
+        setManualPrompt('');
+    }, [generatePrompt]);
+
+    const handleCopy = async () => {
         const promptText = generatePrompt();
-        navigator.clipboard.writeText(promptText).then(() => {
-            setCopied(true);
-            setTimeout(() => setCopied(false), 2000);
-        });
+        if (!await copyInstructions(promptText)) {
+            setManualPrompt(promptText);
+            return;
+        }
+        setManualPrompt('');
+        setCopied(true);
+        setTimeout(() => setCopied(false), 2000);
     };
 
     return (
@@ -1348,10 +1359,9 @@ ${levelInstruction}
             T={T}
             title="好きな内容の長文"
             icon="📝"
-            description="あなたの興味に合わせた長文を作成し、ペルソナが解説します。"
+            description="テーマと解説キャラを選び、英文・単語・確認問題をまとめて作成します。"
         >
-            <div className="space-y-4 my-4">
-                {/* ... (Existing form inputs) ... */}
+            <div className="readon-detail-fields space-y-4 my-4">
                 <div>
                     <label className={`block text-sm font-medium ${T.textSecondary} mb-1`}>テーマ</label>
                     <input 
@@ -1374,16 +1384,16 @@ ${levelInstruction}
                 </div>
                 <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-8 gap-4">
                     <div className="lg:col-span-2">
-                        <label className={`block text-sm font-medium ${T.textSecondary} mb-1`}>英語レベル</label>
-                        <select value={level} onChange={(e) => setLevel(e.target.value)} className={`w-full p-2 ${T.button} ${T.textSecondary} rounded-md border ${T.border} focus:outline-none focus:ring-2 ${T.ring}`}>
+                        <label htmlFor="custom-reading-level" className={`block text-sm font-medium ${T.textSecondary} mb-1`}>英語レベル</label>
+                        <select id="custom-reading-level" value={level} onChange={(e) => setLevel(e.target.value)} className={`w-full p-2 ${T.button} ${T.textSecondary} rounded-md border ${T.border} focus:outline-none focus:ring-2 ${T.ring}`}>
                             {Object.entries(READING_LEVELS).map(([value, name]) => (
                                 <option key={value} value={value}>{value.startsWith('日本の「英検') ? `英検${name}` : value.startsWith('CEFR') ? value : '共通テスト'}</option>
                             ))}
                         </select>
                     </div>
                      <div className="lg:col-span-2">
-                        <label className={`block text-sm font-medium ${T.textSecondary} mb-1`}>文量</label>
-                        <select value={length} onChange={(e) => { setLength(e.target.value); setParagraphs(readingTargets(e.target.value).paragraphs); }} className={`w-full p-2 ${T.button} ${T.textSecondary} rounded-md border ${T.border} focus:outline-none focus:ring-2 ${T.ring}`}>
+                        <label htmlFor="custom-reading-length" className={`block text-sm font-medium ${T.textSecondary} mb-1`}>文量</label>
+                        <select id="custom-reading-length" value={length} onChange={(e) => { setLength(e.target.value); setParagraphs(readingTargets(e.target.value).paragraphs); }} className={`w-full p-2 ${T.button} ${T.textSecondary} rounded-md border ${T.border} focus:outline-none focus:ring-2 ${T.ring}`}>
                            {Object.entries(READING_LENGTHS).map(([value, name]) => (<option key={value} value={value}>約{name}</option>))}
                         </select>
                     </div>
@@ -1408,7 +1418,7 @@ ${levelInstruction}
                          {personas.length < 3 && (
                             <button 
                                 onClick={addPersona}
-                                className={`flex items-center gap-1 px-2 py-1 text-xs ${T.accentBg} text-white rounded-full hover:brightness-110 transition`}
+                                className={`flex items-center gap-1 px-3 min-h-11 text-sm ${T.accentBg} text-white rounded-full hover:brightness-110 transition`}
                             >
                                 <PlusIcon className="w-3 h-3" /> 追加
                             </button>
@@ -1419,7 +1429,7 @@ ${levelInstruction}
                         <div key={p.id} className={`p-3 rounded-lg ${T.bg} border ${T.border} animate-fade-in relative`}>
                             <div className="grid grid-cols-1 sm:grid-cols-12 gap-2 items-end">
                                 <div className="sm:col-span-3">
-                                     <label className={`block text-xs ${T.textMuted} mb-1`}>名前</label>
+                                     <label className={`block text-sm ${T.textMuted} mb-1`}>名前</label>
                                      <input 
                                         type="text" 
                                         value={p.name}
@@ -1430,7 +1440,7 @@ ${levelInstruction}
                                 </div>
                                 <div className="sm:col-span-3">
                                     <div className="flex justify-between">
-                                        <label className={`block text-xs ${T.textMuted} mb-1`}>役割</label>
+                                        <label className={`block text-sm ${T.textMuted} mb-1`}>役割</label>
                                         <button 
                                             onClick={() => randomizePersona(p.id)} 
                                             className={`text-[10px] flex items-center gap-0.5 text-pink-400 hover:text-pink-300 transition-colors`}
@@ -1448,7 +1458,7 @@ ${levelInstruction}
                                     </select>
                                 </div>
                                 <div className="sm:col-span-5">
-                                    <label className={`block text-xs ${T.textMuted} mb-1`}>特徴</label>
+                                    <label className={`block text-sm ${T.textMuted} mb-1`}>特徴</label>
                                     <select 
                                         value={p.trait} 
                                         onChange={(e) => updatePersona(p.id, 'trait', e.target.value)}
@@ -1487,7 +1497,7 @@ ${levelInstruction}
                             onChange={(e) => setExplanationLevel(Number(e.target.value))}
                             className="w-full h-2 bg-gray-700 rounded-lg appearance-none cursor-pointer accent-sky-500"
                         />
-                        <div className="flex justify-between text-xs text-gray-500 mt-1">
+                        <div className={`flex justify-between text-sm ${T.textMuted} mt-1`}>
                             <span>リアクション重視</span>
                             <span>バランス</span>
                             <span>文法重視</span>
@@ -1502,26 +1512,33 @@ ${levelInstruction}
                 </div>
             </div>
 
-            <div className="flex items-center gap-2 mt-auto border-t border-white/10 pt-4">
-                <button onClick={handleCopy} className={`flex-1 px-3 py-2 text-sm ${T.buttonStrong} rounded-md font-semibold transition-colors`}>
-                    {copied ? 'コピーしました！' : 'プロンプトをコピー'}
+            <div className={`readon-detail-actions space-y-3 border-t border-white/10 pt-4 ${T.textSecondary}`}>
+                <p className="text-sm font-bold" data-testid="custom-reading-preview">
+                    英文{length}語・単語 約{targets.cards}枚・確認問題 {targets.questions}問
+                </p>
+                <p className={`text-sm ${T.textMuted}`}>パーソナル設定がオンの場合、入力済みの内容も指示文に含まれます。</p>
+                <button onClick={handleCopy} data-testid="custom-reading-copy"
+                    className={`w-full px-3 py-2 ${T.buttonStrong} rounded-lg font-semibold`}>
+                    {copied ? 'コピーしました！' : '① 指示をコピー'}
                 </button>
-                <button 
-                    onClick={() => {
-                        handleCopy();
-                        window.open('https://aistudio.google.com/app/u/0/prompts/new_chat?model=gemini-3-pro-preview', '_blank', 'noopener,noreferrer');
-                    }}
-                    className={`flex-1 px-3 py-2 text-sm ${T.accentBg} ${T.accentBgHover} text-white text-center rounded-md font-semibold transition-colors`}
-                >
-                    AI Studioで作成
-                </button>
+                {manualPrompt && <div className="readon-manual-copy">
+                    <p role="alert" className={T.textSecondary}>下の指示文を全選択してコピーしてください。</p>
+                    <textarea aria-label="長文作成の指示文" readOnly onFocus={e => e.target.select()} value={manualPrompt}/>
+                </div>}
+                <p className="text-sm">② 外部AIを選び、指示を貼り付けて送信します。</p>
+                <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
+                    {[...EXTERNAL_AI_OPTIONS, { id: 'studio', label: 'AI Studio', url: 'https://aistudio.google.com/prompts/new_chat' }].map(option =>
+                        <a key={option.id} href={option.url} target="_blank" rel="noopener noreferrer"
+                            className={`flex items-center justify-center px-2 text-sm rounded-lg font-bold ${T.button}`}>{option.label} ↗</a>
+                    )}
+                </div>
                 {onNavigateToPasteJSON && (
                     <button
                         onClick={() => onNavigateToPasteJSON(personas.map(({ name, role, trait }) => ({ name, role, trait })))}
-                        className={`flex-1 px-3 py-2 text-sm bg-green-600 hover:bg-green-500 text-white text-center rounded-md font-semibold transition-colors`}
-                        title="選択した解説キャラ情報と一緒に生成データを貼り付けます"
+                        className="w-full px-3 py-2 bg-emerald-700 hover:bg-emerald-600 text-white rounded-lg font-semibold"
+                        title="外部AIの回答を全文貼り付けます"
                     >
-                        JSONを貼る
+                        ③ 回答を取り込む
                     </button>
                 )}
             </div>

@@ -236,6 +236,7 @@ async function exercise(engine, width, height) {
       const meanings = await choices.allTextContents();
       assert.equal(new Set(meanings).size,4);
       assert.ok(meanings.includes(back));
+      if (wordIndex === 0) await shot('game-question');
       await click(correct ? back : meanings.find(value => value !== back));
       assert.equal(await section('.readon-game main button:disabled').count(),4);
     };
@@ -492,6 +493,38 @@ async function exercise(engine, width, height) {
     await see('Question 2');
     assert.deepEqual((await materials(page)).at(-1).questions,[question,another]);
     mark('old vocabulary-only format, create a quiz, reject invalid answer indices, append questions');
+
+    await home();
+    await click(/その他の教材をつくる/);
+    await click(/好きな内容の長文/);
+    await section('#custom-reading-level').selectOption('CEFR B1');
+    await section('#custom-reading-length').selectOption('100');
+    await page.getByTestId('custom-reading-copy').click();
+    const detailed = await page.evaluate(() => window.copiedText);
+    for (const item of ['CEFR B1','約100語','約6枚','4択問題を2問','2段落','correctAnswerIndex']) {
+      assert.ok(detailed.includes(item),item);
+    }
+    assert.ok(!detailed.includes('その英検レベル'));
+    assert.equal(await section('.readon-detail-actions a').count(),4);
+    await page.evaluate(() => { window.denyCopy = true; });
+    await page.getByTestId('custom-reading-copy').click();
+    assert.equal(await page.getByLabel('長文作成の指示文').inputValue(),detailed);
+    await shot('detail-copy');
+    await click('③ 回答を取り込む');
+    await paste(detailed);
+    assert.match(await modal.getByRole('alert').innerText(),/作成用の指示文/);
+    await click('貼り直す');
+    await paste('It was cold.\n寒い日でした。');
+    assert.ok(await submit.isDisabled());
+    await page.getByRole('checkbox',{name:/本文だけ/}).check();
+    await submit.click();
+    await section('#sentence-0').waitFor();
+    await see('保存しました　本文1文・単語0枚・確認問題0問');
+    const textOnly = (await materials(page)).at(-1);
+    assert.equal(textOnly.transcript.length,1);
+    assert.ok(!textOnly.cards.length && !textOnly.questions.length);
+    mark('advanced level instructions, copy fallback and explicit text-only save');
+
     assert.deepEqual(issues,[]);
   } catch (error) {
     console.error(`${label} failed`, error.message.slice(0,750), issues);

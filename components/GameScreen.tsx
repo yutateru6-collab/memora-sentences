@@ -103,9 +103,16 @@ const GameScreen: React.FC<GameScreenProps> = ({ cards, deckName, onBack, T }) =
       </header>
       <main className="flex-grow flex flex-col items-center justify-center p-4 md:p-8">
         <div className="w-full max-w-2xl text-center">
-          <div className="bg-gradient-to-r from-sky-600 to-violet-600 text-white p-6 sm:p-10 rounded-2xl shadow-2xl">
-            <h2 className="text-3xl sm:text-5xl font-bold break-words">{current.front}</h2>
-            {current.pronunciation && <p className="mt-2 text-lg">{current.pronunciation}</p>}
+          <div className="bg-sky-600 text-white px-4 py-6 sm:p-10 rounded-xl shadow-2xl">
+            <div className="flex items-center justify-center gap-2 sm:gap-4">
+              <span aria-hidden="true" className="text-xl sm:text-3xl bg-black/20 rounded-full min-w-9 h-9 sm:min-w-12 sm:h-12 px-1 flex items-center justify-center font-bold">
+                {answers.length + 1}
+              </span>
+              <h2 className="min-w-0 text-[clamp(1.5rem,8vw,2.25rem)] sm:text-5xl font-bold break-words">
+                <span aria-hidden="true">🌽 </span>{current.front}
+              </h2>
+            </div>
+            {current.pronunciation && <p className="mt-2 text-lg break-words">{current.pronunciation}</p>}
           </div>
           <p className={`min-h-12 py-3 ${T.textPrimary} font-semibold break-words`} role="status">
             {selection === null ? '意味を選んでください' : selection === correct ? '正解！' : `正解は「${correct}」です`}

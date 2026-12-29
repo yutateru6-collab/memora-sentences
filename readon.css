@@ -234,3 +234,10 @@ body.bg-gray-50 .readon-add-quiz :is(.readon-manual-copy, [role="alert"]) { colo
 body.bg-gray-50 .readon-add-quiz [role="status"] { color: #065f46; }
 body.bg-gray-50 .readon-quiz button.bg-white.text-yellow-200 { color: #92400e; }
 body.bg-gray-50 .print-options { background-color: #151e41; }
+
+.readon-detail-actions :is(button, a), .readon-detail-fields :is(select, input:not([type=range])) {
+  min-height: 44px;
+  min-width: 0;
+}
+.readon-detail-fields :is(input, select), .readon-detail-actions button { font-size: 16px; }
+.readon-detail-actions a { white-space: nowrap; }
