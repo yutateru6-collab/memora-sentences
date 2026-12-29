@@ -1,6 +1,6 @@
 
 
-import React, { useState, useCallback, useEffect, useRef } from 'react';
+import React, { useState, useEffect, useRef } from 'react';
 import UploadScreen from './components/UploadScreen';
 import ReaderScreen from './components/ReaderScreen';
 import DeckListScreen from './components/DeckListScreen';
@@ -15,9 +15,13 @@ import { SnsScreen } from './components/SnsScreen'; // Import SnsScreen
 import { PromptLibraryScreen, PromptPersonaSelection } from './components/PromptLibraryScreen';
 import CreateHomeScreen from './components/CreateHomeScreen';
 import { LegendScreen } from './components/LegendScreen';
-import { TranscriptEntry, Word, StoredMaterial, StoredFolder, Card, QuizQuestion, InlineNote, SRSState, BoardThread, AmazonData, LegendData, SnsThreadData } from './types';
-import { initDB, saveMaterial, getAllMaterials, getMaterialById, deleteMaterial, updateMaterial, addFolder, getAllFolders, updateFolder, deleteFolderAndReassign } from './lib/db';
-import { parseImportCards, prepareReadingMaterialImport } from './lib/readingMaterialImport';
+import { TranscriptEntry, StoredMaterial, StoredFolder, Card, QuizQuestion, InlineNote, SRSState, BoardThread, AmazonData, LegendData, SnsThreadData } from './types';
+import { cardsWithHistory, isDue, reviewOrder } from './lib/srs';
+import { initDB, saveCardReview, saveMaterial, getAllMaterials, getMaterialById, deleteMaterial, updateMaterial, addFolder, getAllFolders, updateFolder, deleteFolderAndReassign } from './lib/db';
+import { parseImportCards, parseStoredCards, remapCardStats } from './lib/cards';
+import { jsonFile, materialSummary, prepareMaterial, type NewMaterial } from './lib/materials';
+import { parseQuizContent } from './lib/quiz';
+import { SAMPLE_KEY, SAMPLE_NAME, sampleSource } from './lib/sample';
 
 type View = 'create' | 'upload' | 'reader' | 'deckList' | 'flashcard' | 'cardList' | 'editDeck' | 'game' | 'promptLibrary' | 'quiz' | 'board' | 'amazon' | 'legend' | 'sns';
 
@@ -138,7 +142,13 @@ const App: React.FC = () => {
   const [view, setView] = useState<View>('create');
   const [openPasteJsonMode, setOpenPasteJsonMode] = useState(false);
   const [pendingPromptPersonas, setPendingPromptPersonas] = useState<PromptPersonaSelection[] | null>(null);
-  const [pendingReadonStrictValidation, setPendingReadonStrictValidation] = useState(false);
+  const [readerNotice, setReaderNotice] = useState('');
+  const [gameOrigin, setGameOrigin] = useState<'upload' | 'deckList'>('upload');
+  const [notice, setNotice] = useState('');
+  const [isOpeningSample, setIsOpeningSample] = useState(false);
+  const openingSample = useRef(false);
+  const [isReady, setIsReady] = useState(false);
+  const [reviewTime, setReviewTime] = useState(Date.now);
   const [transcript, setTranscript] = useState<TranscriptEntry[]>([]);
   const [mediaUrl, setMediaUrl] = useState<string | null>(null);
   const [cards, setCards] = useState<Card[]>([]);
@@ -162,18 +172,45 @@ const App: React.FC = () => {
   const [snsData, setSnsData] = useState<SnsThreadData | null>(null);
 
   // Computed SRS stats
-  const [dueCardCount, setDueCardCount] = useState(0);
+  const dueCardCount = storedMaterials.reduce((count, material) =>
+      count + (material.hasWordFile ? Object.values<SRSState>(material.cardStats || {}).filter(stat => stat.dueDate <= reviewTime).length : 0), 0);
+
+  useEffect(() => {
+    if (view !== 'reader') setReaderNotice('');
+    if (view !== 'upload') setNotice('');
+  }, [view]);
+
+  useEffect(() => {
+    if (!notice) return;
+    const timer = window.setTimeout(() => setNotice(''), 5500);
+    return () => window.clearTimeout(timer);
+  }, [notice]);
+
+  useEffect(() => {
+    if (!isReady || (view !== 'upload' && view !== 'create')) return;
+    const refresh = () => setReviewTime(Date.now());
+    refresh();
+    const timer = window.setInterval(refresh, 30000);
+    const onFocus = () => { void loadStoredData(); };
+    window.addEventListener('focus', onFocus);
+    return () => {
+      window.clearInterval(timer);
+      window.removeEventListener('focus', onFocus);
+    };
+  }, [isReady, view]);
+
+  useEffect(() => () => { if (mediaUrl) URL.revokeObjectURL(mediaUrl); }, [mediaUrl]);
 
   const T = themes[themeName] || themes.dark;
 
   useEffect(() => {
     initDB().then(success => {
       if (success) {
-        loadStoredData();
+        void loadStoredData().then(() => setIsReady(true));
       } else {
         setError("データベースの初期化に失敗しました。");
       }
-    });
+    }).catch(() => setError('端末の保存領域を開けません。ブラウザのサイトデータ設定を確認してください。'));
   }, []);
 
   useEffect(() => {
@@ -187,28 +224,11 @@ const App: React.FC = () => {
           const folders = await getAllFolders();
           setStoredFolders(folders);
           
-          // Calculate due cards across all materials
-          let totalDue = 0;
-          const now = Date.now();
-          materials.forEach(m => {
-              if (m.hasWordFile && m.cardStats) {
-                  Object.values(m.cardStats).forEach(stat => {
-                      if (stat.dueDate <= now) totalDue++;
-                  });
-              }
-          });
-          setDueCardCount(totalDue);
-
+          setReviewTime(Date.now());
       } catch (e) {
           console.error("Failed to load stored data:", e);
       }
   };
-
-  const stripStandaloneCodeFences = (str: string) => str
-    .split('\n')
-    .filter(line => !/^\s*```(?:markdown|text|json)?\s*$/i.test(line))
-    .join('\n')
-    .trim();
 
   const stripStructuralMarkdown = (line: string) => line
     .trim()
@@ -230,6 +250,8 @@ const App: React.FC = () => {
       const existingProfileMatch = firstExplanation.match(/__PERSONA_PROFILE__([\s\S]*?)__END_PERSONA__/);
       const existingProfile = existingProfileMatch ? existingProfileMatch[1] : '';
 
+      // A pasted response may have been generated in an earlier session with different settings.
+      if (/役割\s*[:：]\s*\S/.test(existingProfile) && /性格\s*[:：]\s*\S/.test(existingProfile)) return entries;
       const profileNames = existingProfile
           .split(/\r?\n/)
           .map(line => stripStructuralMarkdown(line).match(/^(?:\d+[.)]\s*)?(?:名前|name)\s*[:：]\s*(.+)$/i)?.[1]?.trim())
@@ -261,318 +283,79 @@ const App: React.FC = () => {
       return nextEntries;
   };
 
-  const cleanJsonString = (str: string) => {
-    let cleaned = str.replace(/^```json\s*/, '').replace(/^```\s*/, '').replace(/\s*```$/, '').trim();
-    // 余分なテキストがJSONの前にある場合への対策（例: "snsすれっどめーかー"）
-    const firstBrace = cleaned.indexOf('{');
-    const firstBracket = cleaned.indexOf('[');
-    const lastBrace = cleaned.lastIndexOf('}');
-    const lastBracket = cleaned.lastIndexOf(']');
-    
-    if (firstBrace !== -1 && lastBrace !== -1 && lastBrace > firstBrace && (firstBracket === -1 || firstBrace < firstBracket)) {
-        if (!cleaned.startsWith('{')) {
-            cleaned = cleaned.substring(firstBrace, lastBrace + 1);
-        }
-    } else if (firstBracket !== -1 && lastBracket !== -1 && lastBracket > firstBracket) {
-        if (!cleaned.startsWith('[')) {
-            cleaned = cleaned.substring(firstBracket, lastBracket + 1);
-        }
-    }
-    
-    return cleaned;
-  };
-
-  const handleLoad = async (data: {
-    name: string;
-    mediaFile?: File;
-    textFile?: File;
-    wordFile?: File;
-    wordContent?: string;
-    plainTextContent?: string;
-    thumbnail?: string;
-  }): Promise<boolean> => {
+  const handleLoad = async (data: NewMaterial): Promise<boolean> => {
     setError(null);
-    const selectedPromptPersonas = data.plainTextContent ? pendingPromptPersonas : null;
-    const clearPendingImportContext = () => {
-        setPendingPromptPersonas(null);
-        setPendingReadonStrictValidation(false);
-    };
+    const { plan } = data;
     try {
-        // Check for Board/Amazon/Legend/SNS Data in plainTextContent first
-        if (data.plainTextContent) {
-             const cleaned = cleanJsonString(data.plainTextContent);
-             try {
-                 const possibleJson = JSON.parse(cleaned);
-                 
-                 // Case 1: Board Data
-                 if (possibleJson.posts && Array.isArray(possibleJson.posts)) {
-                     const blob = new Blob([JSON.stringify(possibleJson)], { type: 'application/json' });
-                     const file = new File([blob], "board_data.json", { type: "application/json" });
-                     
-                     const id = await saveMaterial({
-                         name: possibleJson.title || data.name || '無題のスレッド',
-                         textFile: file,
-                         mediaFile: data.mediaFile,
-                         thumbnail: data.thumbnail
-                     });
-                     clearPendingImportContext();
-                     await loadStoredData();
-                     await handleLoadFromDB(id);
-                     return true;
-                 }
-
-                 // Case 2: Amazon Data
-                 if (possibleJson.mode === 'amazon' && possibleJson.product) {
-                     const blob = new Blob([JSON.stringify(possibleJson)], { type: 'application/json' });
-                     const file = new File([blob], "amazon_data.json", { type: "application/json" });
-                     
-                     const id = await saveMaterial({
-                         name: possibleJson.product.title || data.name || 'Amazon Item',
-                         textFile: file,
-                         mediaFile: data.mediaFile,
-                         thumbnail: data.thumbnail
-                     });
-                     clearPendingImportContext();
-                     await loadStoredData();
-                     await handleLoadFromDB(id);
-                     return true;
-                 }
-
-                 // Case 3: Legend Data
-                 if (possibleJson.mode === 'legend' && possibleJson.content) {
-                     const blob = new Blob([JSON.stringify(possibleJson)], { type: 'application/json' });
-                     const file = new File([blob], "legend_data.json", { type: "application/json" });
-                     
-                     const id = await saveMaterial({
-                         name: possibleJson.title || data.name || '伝説の始まり',
-                         textFile: file,
-                         mediaFile: data.mediaFile,
-                         thumbnail: data.thumbnail
-                     });
-                     clearPendingImportContext();
-                     await loadStoredData();
-                     await handleLoadFromDB(id);
-                     return true;
-                 }
-
-                 // Case 4: SNS / X Data
-                 if (possibleJson.mode === 'x_thread' && possibleJson.main_post) {
-                     const blob = new Blob([JSON.stringify(possibleJson)], { type: 'application/json' });
-                     const file = new File([blob], "sns_data.json", { type: "application/json" });
-                     
-                     // Default to main post content for title if not provided
-                     const title = possibleJson.main_post.jp_content 
-                        ? possibleJson.main_post.jp_content.substring(0, 20) + "..." 
-                        : data.name || 'SNS Thread';
-
-                     const id = await saveMaterial({
-                         name: title,
-                         textFile: file,
-                         mediaFile: data.mediaFile,
-                         thumbnail: data.thumbnail
-                     });
-                     clearPendingImportContext();
-                     await loadStoredData();
-                     await handleLoadFromDB(id);
-                     return true;
-                 }
-
-             } catch (e) {
-                 // Not JSON or specific data, proceed as normal text
-             }
-        }
-
-        // Build every derived file before the first IndexedDB write. A parser error can
-        // no longer leave an empty material behind.
-        let materialName = data.name.trim();
-        let preparedTextFile = data.textFile;
-        let preparedWordFile = data.wordFile;
-
-        if (data.plainTextContent) {
-             const prepared = prepareReadingMaterialImport(data.plainTextContent);
-             const textContent = applySelectedPersonaMetadata(prepared.transcript, selectedPromptPersonas);
-             preparedTextFile = new File(
-                 [JSON.stringify(textContent)],
-                 'transcript.json',
-                 { type: 'application/json' }
-             );
-             if (prepared.cards.length > 0) {
-                 preparedWordFile = new File(
-                     [JSON.stringify(prepared.cards)],
-                     'words.json',
-                     { type: 'application/json' }
-                 );
-             }
-             if (!materialName) materialName = prepared.suggestedName;
-             if (prepared.repairs.length > 0 || prepared.warnings.length > 0) {
-                 console.info('[reading-import] completed with recoverable adjustments', {
-                     repairs: prepared.repairs,
-                     warnings: prepared.warnings,
-                     sentenceCount: textContent.length,
-                     cardCount: prepared.cards.length,
-                 });
-             }
-        }
-
-        if (data.wordContent && !data.plainTextContent) {
-            const warnings: string[] = [];
-            const repairs: string[] = [];
-            const parsedCards = parseImportCards(data.wordContent, warnings, repairs);
-            preparedWordFile = new File(
-                [JSON.stringify(parsedCards)],
-                'words.json',
-                { type: 'application/json' }
-            );
-            if (warnings.length > 0 || repairs.length > 0) {
-                console.info('[word-import] completed with recoverable adjustments', { warnings, repairs });
-            }
-        }
-
-        if (!data.mediaFile && !preparedTextFile && !preparedWordFile) {
-            throw new Error('取り込める本文・音声・単語カードがありません。表紙画像だけでは教材を作成できません。');
-        }
-
-        const duration = data.mediaFile ? await getDuration(data.mediaFile) : undefined;
-        const id = await saveMaterial({
-            name: materialName || data.mediaFile?.name.replace(/\.[^/.]+$/, '') || '教材',
-            mediaFile: data.mediaFile,
-            textFile: preparedTextFile,
-            duration,
-            wordFile: preparedWordFile,
-            thumbnail: data.thumbnail
-        });
-        
-        
-        clearPendingImportContext();
-        await loadStoredData();
-        
-        if (data.mediaFile || preparedTextFile || data.plainTextContent) {
-             await handleLoadFromDB(id);
-        }
-
-        return true;
-
+      if (!plan.other && !plan.transcript.length && !data.mediaFile && !plan.cards.length) {
+        throw new Error('本文、音声、単語カードのいずれかを追加してください。');
+      }
+      const entries = plan.shared || data.sampleKey
+        ? plan.transcript
+        : applySelectedPersonaMetadata(plan.transcript, pendingPromptPersonas);
+      const duration = data.mediaFile ? await getDuration(data.mediaFile) : undefined;
+      // Persist the previewed questions, transcript and deck in one record.
+      const id = await saveMaterial({
+        name: data.name.trim() || plan.suggestedName || data.mediaFile?.name.replace(/\.[^/.]+$/, '') || '教材',
+        mediaFile: data.mediaFile,
+        textFile: plan.other ? jsonFile(plan.other.content, 'other.json') :
+          entries.length ? jsonFile(entries, 'transcript.json') : undefined,
+        duration,
+        wordFile: plan.cards.length ? jsonFile(plan.cards, 'words.json') : undefined,
+        quizFile: plan.questions.length ? jsonFile(plan.questions, 'quiz.json') : undefined,
+        thumbnail: data.thumbnail,
+        sampleKey: data.sampleKey,
+        materialKind: plan.other ? 'other' : 'reading',
+      });
+      setPendingPromptPersonas(null);
+      await loadStoredData();
+      if (data.mediaFile || entries.length || plan.other) await handleLoadFromDB(id);
+      if (entries.length) {
+        setReaderNotice(data.sampleKey ? 'サンプルを教材一覧に保存しました' : `保存しました　${materialSummary(plan)}`);
+      } else if (!plan.other && !data.mediaFile) {
+        setNotice(`単語カードを${plan.cards.length}枚保存しました`);
+      }
+      return true;
     } catch (err) {
-      console.error(err);
-      setError(err instanceof Error && err.message ? err.message : "データの読み込みに失敗しました。");
+      setError(err instanceof DOMException && err.name === 'QuotaExceededError'
+        ? '保存領域が足りません。端末の空き容量を確認してください。'
+        : err instanceof Error && err.message ? err.message : '教材を保存できませんでした。');
       return false;
     }
   };
-  
-  const handleLoadBoard = (data: BoardThread) => {
-      setBoardData(data);
-      setView('board');
+
+  const handleSample = async () => {
+    if (!isReady || openingSample.current) return;
+    openingSample.current = true;
+    setIsOpeningSample(true);
+    try {
+      const existing = storedMaterials.find(material => material.sampleKey === SAMPLE_KEY);
+      if (existing) await handleLoadFromDB(existing.id);
+      else await handleLoad({
+        name: SAMPLE_NAME,
+        plan: prepareMaterial(sampleSource),
+        sampleKey: SAMPLE_KEY,
+        thumbnail: '/memora-world/read-v2.webp',
+      });
+    } finally {
+      openingSample.current = false;
+      setIsOpeningSample(false);
+    }
   };
 
-  const parsePlainTextToTranscript = (text: string): TranscriptEntry[] => {
-      text = stripStandaloneCodeFences(text);
-      if (text.startsWith('{') || text.startsWith('[')) {
-          try {
-              const json = JSON.parse(text);
-              if (Array.isArray(json) && json.length > 0 && 'english' in json[0]) {
-                  return json;
-              }
-          } catch (e) { }
-      }
-      
-      const lines = text.split('\n').map(l => l.trim()).filter(l => l && !/^```(?:markdown|text|json)?$/i.test(l));
-      const entries: TranscriptEntry[] = [];
-      
-      let metadataBuffer = '';
-      let isReadingProfile = false;
-      
-      const contentLines: string[] = [];
-      
-      for (let i = 0; i < lines.length; i++) {
-          const structuralLine = stripStructuralMarkdown(lines[i]);
-          const isProfileHeader = /^【(?:解説担当|解説者プロフィール)[^】]*】/.test(structuralLine);
-          const isProfileField = /^(?:\d+[.)]\s*)?(?:名前|役割|性格|職業|キャラ(?:クター)?)\s*[:：]/.test(structuralLine);
-
-          if (isProfileHeader || (!isReadingProfile && contentLines.length === 0 && isProfileField)) {
-              isReadingProfile = true;
-              metadataBuffer += structuralLine + '\n';
-              continue;
-          }
-          
-          if (isReadingProfile) {
-               if (structuralLine.includes('----------')) {
-                   isReadingProfile = false;
-                   continue;
-               }
-
-               const hasJapanese = /[ぁ-んァ-ン一-龯]/.test(structuralLine);
-               const looksLikeEnglishSentence = /[A-Za-z]/.test(structuralLine)
-                   && !hasJapanese
-                   && !/^(?:Name|Role|Trait)\s*[:：]/i.test(structuralLine)
-                   && !structuralLine.startsWith('【');
-
-               if (looksLikeEnglishSentence) {
-                   isReadingProfile = false;
-                   contentLines.push(structuralLine);
-               } else {
-                   metadataBuffer += structuralLine + '\n';
-               }
-          } else {
-              contentLines.push(structuralLine);
-          }
-      }
-      
-      for (let i = 0; i < contentLines.length; i++) {
-          const line = stripStructuralMarkdown(contentLines[i]);
-          if (line.startsWith('[解説]')) {
-              if (entries.length > 0) {
-                  const explanation = line.replace('[解説]', '').trim();
-                  const currentEntry = entries[entries.length - 1];
-                  currentEntry.explanation = currentEntry.explanation
-                    ? currentEntry.explanation + '\n' + explanation
-                    : explanation;
-              }
-              continue;
-          }
-          
-          const hasJapanese = /[ぁ-んァ-ン一-龯]/.test(line);
-          
-          if (!hasJapanese) {
-               entries.push({
-                   start: entries.length * 10, 
-                   end: entries.length * 10 + 5,
-                   english: line,
-                   words: line.split(' ').map((w, idx) => ({ word: w, start: 0, end: 0 })),
-                   japanese: '',
-                   explanation: '',
-               });
-          } else {
-              if (entries.length > 0) {
-                  const currentEntry = entries[entries.length - 1];
-                  if (!currentEntry.japanese || currentEntry.japanese.match(/^\[(?:その日本語訳|英文の第[0-9一二三四五六七八九十]+文)\]$/)) {
-                      currentEntry.japanese = line;
-                  } else {
-                      currentEntry.explanation = currentEntry.explanation 
-                        ? currentEntry.explanation + '\n' + line 
-                        : line;
-                  }
-              }
-          }
-      }
-      
-      if (metadataBuffer) {
-          if (entries.length > 0) {
-              const existing = entries[0].explanation || '';
-              entries[0].explanation = `__PERSONA_PROFILE__${metadataBuffer}__END_PERSONA__${existing}`;
-          }
-      }
-      
-      return entries;
-  };
-
-  const getDuration = (file: File): Promise<number> => {
-    return new Promise((resolve) => {
-      const audio = new Audio(URL.createObjectURL(file));
+  const getDuration = (file: File): Promise<number> =>
+    new Promise((resolve, reject) => {
+      const src = URL.createObjectURL(file);
+      const audio = new Audio(src);
       audio.onloadedmetadata = () => {
+        URL.revokeObjectURL(src);
         resolve(audio.duration);
       };
+      audio.onerror = () => {
+        URL.revokeObjectURL(src);
+        reject(new Error('音声・動画を読み取れません。再生できるファイルを選び直してください。'));
+      };
     });
-  };
 
   const handleLoadFromDB = async (id: number) => {
       setError(null);
@@ -686,78 +469,7 @@ const App: React.FC = () => {
       }
   };
   
-  const parseCards = async (file: File): Promise<Card[]> => {
-      const text = stripStandaloneCodeFences(await file.text());
-      let parsedCards: Card[] = [];
-
-      // Prompt Library now emits a JSON array inside an otherwise plain-text material.
-      // Parse valid card JSON by content first, regardless of the stored file extension/MIME type.
-      if (text.trim().startsWith('[')) {
-          try {
-              const json = JSON.parse(text);
-              if (Array.isArray(json)) {
-                  return json.map((item: any, index: number) => ({
-                      id: index,
-                      front: item.front || item.word || '',
-                      back: item.back || item.meaning || '',
-                      pronunciation: item.pronunciation,
-                      memo: item.memo
-                  }));
-              }
-          } catch (e) {
-              // Keep backward compatibility with slash-delimited word data below.
-          }
-      }
-      
-      if (file.name.endsWith('.json') || file.type === 'application/json') {
-           try {
-               const json = JSON.parse(text);
-               if (Array.isArray(json)) {
-                   parsedCards = json.map((item: any, index: number) => ({
-                       id: index,
-                       front: item.front || item.word || '',
-                       back: item.back || item.meaning || '',
-                       pronunciation: item.pronunciation,
-                       memo: item.memo
-                   }));
-                   return parsedCards;
-               }
-           } catch(e) { console.error("JSON parse error", e); }
-      }
-
-      parsedCards = text.split('\n').filter(l => l.trim()).map((line, i) => {
-          const spacedParts = line.split(/\s+\/\s+/).map(p => p.trim());
-          const parts = spacedParts.length >= 2 ? spacedParts : line.split('/').map(p => p.trim());
-          const firstPart = parts[0] || '';
-          const richPromptFormat = parts.length >= 4 && /語源|雑学|【覚え方】/.test(parts[2] || '');
-
-          if (richPromptFormat) {
-              const withoutLeadingEmoji = firstPart.replace(/^[^A-Za-z0-9]+/, '').trim();
-              const pronunciationMatch = withoutLeadingEmoji.match(/^(.+?)\s+([ァ-ヶー]*[［\[][ァ-ヶー]+[］\]][ァ-ヶー]*|[ァ-ヶー]+)\s*$/);
-              if (pronunciationMatch) {
-                  const etymology = parts[2] || '';
-                  const example = parts.slice(3).join(' / ');
-                  return {
-                      id: i,
-                      front: pronunciationMatch[1].trim(),
-                      back: parts[1] || '',
-                      pronunciation: pronunciationMatch[2].replace(/［/g, '[').replace(/］/g, ']'),
-                      memo: `${etymology.startsWith('【語源・雑学】') ? '' : '【語源・雑学】\n'}${etymology}${example ? `\n\n【例文】\n${example}` : ''}`
-                  };
-              }
-          }
-
-          // Original four-column slash format remains unchanged.
-          return {
-              id: i,
-              front: parts[0] || '',
-              back: parts[1] || '',
-              pronunciation: parts[2],
-              memo: parts[3]
-          };
-      });
-      return parsedCards;
-  };
+  const parseCards = async (file: File) => parseStoredCards(await file.text());
 
   const handleStudy = async (id: number) => {
       try {
@@ -767,38 +479,7 @@ const App: React.FC = () => {
           if (material.wordFile) {
               const parsedCards = await parseCards(material.wordFile);
               
-              // Merge SRS stats
-              const cardsWithStats = parsedCards.map((card, index) => {
-                  return {
-                      ...card,
-                      srsState: material.cardStats ? material.cardStats[index] : undefined,
-                      sourceMaterialId: material.id // Track source for saving
-                  };
-              });
-
-              // Sort by due date (Due first, then new)
-              const now = Date.now();
-              const sortedCards = cardsWithStats.sort((a, b) => {
-                  const dateA = a.srsState ? a.srsState.dueDate : 0; // 0 means new (sort priority logic needed)
-                  const dateB = b.srsState ? b.srsState.dueDate : 0;
-                  
-                  // Logic: Due cards (past or now) -> New cards (no state) -> Future cards
-                  const isDueA = a.srsState && dateA <= now;
-                  const isDueB = b.srsState && dateB <= now;
-                  const isNewA = !a.srsState;
-                  const isNewB = !b.srsState;
-
-                  if (isDueA && !isDueB) return -1;
-                  if (!isDueA && isDueB) return 1;
-                  if (isDueA && isDueB) return dateA - dateB;
-                  
-                  if (isNewA && !isNewB) return -1;
-                  if (!isNewA && isNewB) return 1;
-                  
-                  return 0;
-              });
-
-              setCards(sortedCards);
+              setCards(reviewOrder(cardsWithHistory(parsedCards, material), Date.now()));
               setMaterialName(material.name);
               setView('flashcard');
           }
@@ -814,7 +495,7 @@ const App: React.FC = () => {
           setCurrentMaterial(material);
           if (material.wordFile) {
                const parsedCards = await parseCards(material.wordFile);
-               setCards(parsedCards);
+               setCards(cardsWithHistory(parsedCards, material));
                setMaterialName(material.name);
                setView('cardList');
           }
@@ -836,16 +517,7 @@ const App: React.FC = () => {
                    if (fullMaterial.wordFile) {
                        const parsedCards = await parseCards(fullMaterial.wordFile);
                        
-                       const dueCards = parsedCards.filter((card, index) => {
-                           const stat = material.cardStats![index];
-                           return stat && stat.dueDate <= now;
-                       }).map((card, index) => ({
-                           ...card,
-                           srsState: material.cardStats![index],
-                           sourceMaterialId: material.id
-                       }));
-                       
-                       allDueCards = [...allDueCards, ...dueCards];
+                       allDueCards.push(...cardsWithHistory(parsedCards, fullMaterial).filter(card => isDue(card, now)));
                    }
               }
           }
@@ -859,7 +531,7 @@ const App: React.FC = () => {
           allDueCards.sort(() => Math.random() - 0.5);
 
           setCards(allDueCards);
-          setMaterialName(`今日のクエスト (${allDueCards.length}枚)`);
+          setMaterialName(`今日の復習 (${allDueCards.length}枚)`);
           setCurrentMaterial(null); // Virtual deck
           setView('flashcard');
 
@@ -870,25 +542,20 @@ const App: React.FC = () => {
   };
 
   const handleSaveCardStats = async (card: Card, newState: SRSState) => {
-      const targetMaterialId = card.sourceMaterialId;
-      if (!targetMaterialId) return;
-
-      try {
-          const material = await getMaterialById(targetMaterialId);
-          const currentStats = material.cardStats || {};
-          const cardIndex = typeof card.id === 'number' ? card.id : parseInt(String(card.id));
-          
-          const updatedStats = {
-              ...currentStats,
-              [cardIndex]: newState
-          };
-          
-          await updateMaterial(targetMaterialId, { cardStats: updatedStats });
-          // Update local count for UI
-          loadStoredData(); 
-      } catch (e) {
-          console.error("Failed to save card stats", e);
+      const id = card.sourceMaterialId;
+      const index = Number(card.id);
+      if (!id || !Number.isInteger(index) || index < 0) {
+          throw new Error('元の単語カードを特定できません。');
       }
+      await saveCardReview(id, index, newState);
+      setCards(previous => previous.map(item =>
+          item.id === card.id && item.sourceMaterialId === id ? { ...item, srsState: newState } : item
+      ));
+      setStoredMaterials(previous => previous.map(material => material.id === id
+          ? { ...material, cardStats: { ...material.cardStats, [index]: newState } }
+          : material
+      ));
+      setReviewTime(Date.now());
   };
 
   const handleGame = async (id: number) => {
@@ -899,6 +566,7 @@ const App: React.FC = () => {
                const parsedCards = await parseCards(material.wordFile);
                setCards(parsedCards);
                setMaterialName(material.name);
+               setGameOrigin(view === 'deckList' ? 'deckList' : 'upload');
                setView('game');
           }
       } catch (e) {
@@ -913,7 +581,7 @@ const App: React.FC = () => {
           setCurrentMaterial(material);
           if (material.quizFile) {
               const text = await material.quizFile.text();
-              const questions = JSON.parse(text) as QuizQuestion[];
+              const questions = parseQuizContent(text);
               setQuizQuestions(questions);
           } else {
               setQuizQuestions([]);
@@ -965,7 +633,7 @@ const App: React.FC = () => {
           setView('quiz');
       } catch (e) {
           console.error(e);
-          setError("クイズデータの読み込みに失敗しました。");
+          setError(e instanceof Error ? e.message : '確認問題を読み込めませんでした。');
       }
   }
 
@@ -984,9 +652,22 @@ const App: React.FC = () => {
       }
   };
 
-  const handleUpdateMaterial = async (id: number, data: any) => {
+  const handleUpdateMaterial = async (id: number, data: Parameters<typeof updateMaterial>[1]) => {
        try {
+          let wordCount = 0;
+          if (data.mediaFile instanceof File) {
+              data = { ...data, duration: await getDuration(data.mediaFile) };
+          }
+          if (data.wordFile instanceof File) {
+              const rows = parseImportCards(await data.wordFile.text(), []);
+              const old = await getMaterialById(id);
+              const previous = old.wordFile && old.cardStats ? await parseCards(old.wordFile) : [];
+              wordCount = rows.length;
+              data = { ...data, wordFile: jsonFile(rows, 'words.json'), cardStats: remapCardStats(previous, rows, old.cardStats) };
+          }
+          if (data.wordFile === null) data = { ...data, cardStats: {} };
           await updateMaterial(id, data);
+          if (wordCount) setNotice(`単語カードを${wordCount}枚保存しました`);
           await loadStoredData();
           if (currentMaterial?.id === id) {
              const updated = await getMaterialById(id);
@@ -999,8 +680,9 @@ const App: React.FC = () => {
              }
           }
       } catch (e) {
-          console.error(e);
-          setError("更新に失敗しました。");
+          if (data.textFile instanceof File || data.wordFile instanceof File || data.mediaFile instanceof File) throw e;
+          if (data.quizFile instanceof File) throw new Error('確認問題を保存できませんでした。空き容量を確認してください。');
+          setError(e instanceof Error ? e.message : "更新に失敗しました。");
       }
   };
 
@@ -1016,20 +698,25 @@ const App: React.FC = () => {
 
   return (
     <div className={`memora-world memora-world--${memoraRoleByView[view]} min-h-screen ${T.bg} flex flex-col font-sans text-base transition-colors duration-300 relative`}>
+      {notice && <div className="readon-notice" role="status">{notice}</div>}
       {view === 'create' && (
         <CreateHomeScreen
+          dueCardCount={dueCardCount}
+          onStartDailyReview={handleStartDailyReview}
+          onOpenSample={handleSample}
+          sampleDisabled={!isReady || isOpeningSample}
+          sampleSaved={storedMaterials.some(material => material.sampleKey === SAMPLE_KEY)}
+          error={error}
           onOpenLibrary={() => {
+            if (isReady) setError(null);
             setPendingPromptPersonas(null);
-            setPendingReadonStrictValidation(false);
             setView('upload');
           }}
           onOpenOtherModes={() => {
-            setPendingReadonStrictValidation(false);
             setView('promptLibrary');
           }}
           onNavigateToPasteJSON={(personas) => {
             setPendingPromptPersonas(personas);
-            setPendingReadonStrictValidation(true);
             setOpenPasteJsonMode(true);
             setView('upload');
           }}
@@ -1038,7 +725,9 @@ const App: React.FC = () => {
       {view === 'upload' && (
         <UploadScreen 
           onBack={() => setView('create')}
-          onLoad={handleLoad} 
+          onLoad={handleLoad}
+          onOpenSample={handleSample}
+          sampleDisabled={!isReady || isOpeningSample}
           error={error} 
           onClearError={() => setError(null)}
           storedMaterials={storedMaterials} 
@@ -1053,7 +742,6 @@ const App: React.FC = () => {
           onStudy={handleStudy}
           onGame={handleGame}
           onStartQuiz={handleStartQuiz}
-          onLoadBoard={handleLoadBoard}
           T={T}
           setTheme={setThemeName}
           themes={themes}
@@ -1066,7 +754,8 @@ const App: React.FC = () => {
       {view === 'reader' && (
         <ReaderScreen 
           mediaUrl={mediaUrl} 
-          transcript={transcript} 
+          transcript={transcript}
+          savedMessage={readerNotice}
           onBack={() => setView('upload')} 
           title={materialName}
           thumbnailUrl={currentMaterial?.thumbnail}
@@ -1169,12 +858,13 @@ const App: React.FC = () => {
           <GameScreen 
             cards={cards}
             deckName={materialName}
-            onBack={() => setView('deckList')}
+            onBack={() => setView(gameOrigin)}
             T={T}
           />
       )}
       {view === 'quiz' && (
           <QuizScreen
+            onRead={handleLoadFromDB}
             questions={quizQuestions}
             deckName={materialName}
             onBack={() => setView('upload')}
@@ -1193,7 +883,6 @@ const App: React.FC = () => {
             onBack={() => setView('create')}
             onNavigateToPasteJSON={(personas) => {
                 setPendingPromptPersonas(personas);
-                setPendingReadonStrictValidation(false);
                 setOpenPasteJsonMode(true);
                 setView('upload');
             }}

@@ -301,8 +301,7 @@ const SnsPostItem: React.FC<{
                                     title="この文をカードとして保存"
                                 >
                                     <svg xmlns="http://www.w3.org/2000/svg" className="w-3 h-3 stroke-[3]" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeLinecap="round" strokeLinejoin="round">
-                                        {isLineSaved ? <polyline points="20 6 9 17 4 12" /> : <plus x1="12" y1="5" x2="12" y2="19" />}
-                                        {!isLineSaved && <path d="M12 5v14M5 12h14" />}
+                                        {isLineSaved ? <polyline points="20 6 9 17 4 12" /> : <path d="M12 5v14M5 12h14" />}
                                     </svg>
                                 </button>
 

@@ -1,0 +1,236 @@
+/* New study entry points use the same glass, moonlight and mint accents
+   as the existing READON artwork. The hero and character art stay intact. */
+.readon-shortcuts {
+  display: grid;
+  grid-template-columns: 1fr 1.18fr;
+  gap: 8px;
+  margin: 12px 0;
+}
+
+.readon-shortcuts button {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 7px;
+  padding: 9px;
+  min-height: 48px;
+  border: 1px solid rgba(191, 173, 255, .32);
+  border-radius: 15px;
+  background: linear-gradient(115deg, #302960, #172452);
+  font-size: 15px;
+  font-weight: 700;
+  color: #faf8ff;
+  transition: filter .15s ease;
+}
+
+.readon-shortcuts button:hover, .readon-share button:hover { filter: brightness(1.18); }
+.readon-shortcuts button:disabled { opacity: .7; }
+.readon-shortcuts svg { width: 22px; height: 22px; color: #c9baff; }
+.readon-shortcuts .readon-star { font-size: 19px; color: #ffdb87; }
+.readon-shortcuts button:nth-child(2) > span:last-child {
+  background: rgba(230, 222, 255, .12);
+  padding: 3px 8px;
+  border-radius: 1em;
+  font-size: 13px;
+}
+.readon-shortcuts button:nth-child(2) > span.has-reviews { background: #ffda86; color: #291c50; }
+.readon-shortcuts p { grid-column: 1 / -1; font-size: 14px; line-height: 1.7; color: #ded9ff; }
+.readon-shortcuts .readon-sample {
+  grid-column: 1 / -1;
+  display: grid;
+  grid-template-columns: auto 1fr auto;
+  text-align: left;
+  padding: 9px 17px 9px 9px;
+  gap: 13px;
+  border-color: rgba(145, 241, 209, .38);
+  background: linear-gradient(106deg, rgba(24, 93, 111, .75), rgba(41, 36, 98, .92));
+}
+.readon-sample img { width: 54px; height: 54px; border-radius: 11px; }
+.readon-sample strong { display: block; font-size: 16px; color: #c1ffe8; }
+.readon-sample small { display: block; font-size: 13px; margin-top: 3px; font-weight: 500; }
+.readon-sample > span:last-child { font-size: 26px; color: #bafadf; }
+
+.readon-target {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex-wrap: wrap;
+  gap: 4px 0;
+  color: #e9e5ff;
+  font-size: 14px;
+  line-height: 1.5;
+  margin: 6px 0 5px;
+}
+.readon-target span + span { border-left: 1px solid #6c699a; padding-left: 10px; margin-left: 10px; }
+.readon-manual-copy { font-size: 15px; color: #ffebac; }
+.readon-manual-copy textarea {
+  width: 100%; min-height: 135px; padding: 12px; margin-top: 6px;
+  border: 1px solid #7868b5; border-radius: 12px; color: #fff; background: #16214f; font-size: 16px;
+}
+.create-home .create-home__footer {
+  align-items: center; flex-direction: column; gap: 3px;
+  padding-top: 14px; padding-bottom: max(28px, env(safe-area-inset-bottom));
+}
+.create-home .create-home__footer-note {
+  white-space: normal; color: #d5d9ed; font-size: 13px; line-height: 1.65;
+}
+.readon-footer-links {
+  position: relative; z-index: 1;
+  display: flex; flex-wrap: wrap; gap: 0 20px; justify-content: center;
+  font-size: 13px; color: #dedfff;
+}
+.readon-footer-links a, .create-home .create-home__other-modes {
+  display: inline-flex; align-items: center; min-height: 44px;
+  color: inherit; font-size: 14px; margin: 0;
+}
+.create-home .create-home__action-copy small { font-size: 13px; line-height: 1.4; color: #f5f4ff; }
+.create-home .create-home__ai-picker-note { font-size: 14px; line-height: 1.75; color: #e2e4f7; }
+.create-home .create-home__ai-picker-close { min-width: 44px; min-height: 44px; }
+.create-home .create-home__ai-option-copy small { font-size: 12px; }
+
+.readon-notice {
+  position: fixed; bottom: calc(72px + env(safe-area-inset-bottom)); left: 50%;
+  transform: translateX(-50%); z-index: 45; width: max-content; max-width: calc(100% - 28px);
+  color: #d2ffef; background: #102e40; padding: 10px 15px;
+  font: 700 14px/1.6 'Noto Sans JP', sans-serif;
+  border: 1px solid #6eddb7; border-radius: 16px; box-shadow: 0 8px 36px #02081d80;
+  pointer-events: none;
+}
+.readon-share, .readon-format-help, .readon-file-summary {
+  margin-top: 12px; font-size: 14px; line-height: 1.65; color: #d5dcf7;
+}
+.readon-share summary, .readon-format-help summary {
+  min-height: 44px; cursor: pointer; padding: 10px 0;
+  color: #c0dcff; font-weight: 700;
+}
+.readon-share button, .readon-file-link, .readon-file-summary button {
+  display: inline-flex; align-items: center; justify-content: center; min-height: 44px;
+  color: #d2fff2; border: 1px solid #5ab49b94; background: #178c7029;
+  padding: 8px 12px; border-radius: 12px; margin: 8px 0; font-weight: 700; font-size: 14px;
+  cursor: pointer;
+}
+.readon-file-link { position: relative; overflow: hidden; }
+.readon-file-link input { position: absolute; inset: 0; opacity: 0; cursor: pointer; width: 100%; }
+.readon-file-link:focus-within { outline: 2px solid #ffc562; }
+.readon-format-help { margin-top: 0; }
+.readon-format-help pre {
+  padding: 10px; border-radius: 10px; margin: 7px 0; font-size: 13px;
+  background: #0a1235; white-space: pre-wrap; overflow-wrap: anywhere;
+}
+.readon-warning { margin: 9px 0; color: #ffe1a0; font-size: 14px; line-height: 1.7; }
+.readon-confirm { display: flex; gap: 10px; min-height: 44px; align-items: center; font-size: 15px; cursor: pointer; }
+.readon-confirm input { width: 20px; height: 20px; accent-color: #60ddac; flex-shrink: 0; }
+.readon-save-note { font-size: 13px; color: #dce3f8; text-align: center; margin: 0 0 9px; }
+.memora-modal .memora-import-preview__status { flex-wrap: wrap; }
+.memora-modal .memora-import-preview__status :is(strong,span),
+.memora-modal .memora-import-preview__error, .memora-modal .memora-import-preview__notice,
+.memora-modal .memora-field-help, .memora-modal .memora-import-preview pre { font-size: 14px; line-height: 1.65; }
+.memora-modal .memora-field-label { font-size: 16px; }
+.memora-modal .memora-import-preview pre { white-space: pre-wrap; overflow-wrap: anywhere; }
+.memora-modal .memora-import-preview__actions button { min-height: 44px; font-size: 14px; }
+.memora-modal .memora-modal__footer button { background: linear-gradient(115deg, #14775b, #226d67); color: white; }
+.memora-modal .memora-modal__footer button:disabled { opacity: .52; }
+.memora-library-screen .memora-material-card button { font-size: 14px; min-height: 44px; }
+.memora-library-screen .memora-material-card__meta span { font-size: 13px; }
+.memora-library-screen .memora-header-button { min-height: 44px; font-size: 14px; }
+.memora-flashcard-main { min-height: 0; padding-bottom: max(12px, env(safe-area-inset-bottom)) !important; }
+.memora-flashcard-main > div:first-child { min-height: 0; padding-top: 42px; }
+.memora-flashcard-main .memora-flashcard-card { overflow-wrap: anywhere; min-height: 0; }
+.memora-flashcard-main .memora-flashcard-status > span { font-size: 13px; }
+.memora-flashcard-main .memora-grade-grid button { font-size: 16px; }
+.memora-grade-grid button > span:last-child { font-size: 14px; opacity: 1; }
+.memora-reader-screen .memora-reader-complete p { font-size: 14px; }
+.memora-reader-screen .memora-reader-complete button { min-height: 44px; font-size: 14px; }
+.memora-reader-screen .memora-reader-explanation { font-size: max(15px, .8em) !important; }
+.memora-reader-header__mobile-actions button { font-size: 14px; }
+.memora-reader-document [id^="pacer-word-"] { max-width: 100%; }
+.readon-game h2, .readon-game-result dt, .readon-game-result dd { overflow-wrap: anywhere; }
+
+@media (min-width: 700px) {
+  .readon-shortcuts { grid-template-columns: 1fr 1.15fr 1.9fr; gap: 12px; margin: 18px 0; }
+  .readon-shortcuts .readon-sample { grid-column: 3; grid-row: 1; }
+  .readon-shortcuts p { grid-row: 2; }
+  .readon-shortcuts button { font-size: 17px; }
+  .readon-target { font-size: 16px; }
+}
+@media (max-width: 699px) {
+  .create-home .create-home__field-label,
+  .create-home .create-home__persona-heading-row h2 { font-size: 15px; }
+  .create-home .create-home__field-label small,
+  .create-home .create-home__persona-controls label > span { font-size: 13px; }
+  .create-home .create-home__persona-copy p { font-size: 13px; line-height: 1.6; white-space: normal; }
+  .create-home .create-home__pill { font-size: 11px; }
+  .create-home .create-home__persona-copy { flex-wrap: wrap; }
+  .create-home .create-home__choice-card .create-home__choice-title { font-size: clamp(12px, 3.5vw, 14px); }
+  .create-home input, .create-home select { font-size: 16px; min-height: 44px; }
+  .create-home .create-home__choice-card select { min-height: 44px; }
+  .create-home .create-home__action { min-height: 64px; }
+  .create-home .create-home__action-copy strong { font-size: 16px; }
+  .memora-modal .memora-modal__footer { padding-top: 12px !important; }
+  .memora-reader-screen .memora-reader-complete { grid-template-columns: 74px minmax(0, 1fr); }
+  .memora-reader-complete > img { width: 74px; height: 74px; }
+  .memora-reader-complete button { flex-grow: 1; }
+}
+@media (max-width: 370px) {
+  .readon-shortcuts button { font-size: 14px; padding: 7px; gap: 5px; }
+  .readon-shortcuts .readon-sample { padding-right: 10px; gap: 9px; }
+  .readon-target { font-size: 13px; }
+  .readon-target span + span { padding-left: 6px; margin-left: 6px; }
+  .create-home .create-home__persona-copy p { font-size: 12px; }
+  .readon-save-note { font-size: 12px; }
+}
+@media (max-height: 500px) {
+  .readon-save-note { display: none; }
+  .memora-flashcard-main > div:first-child > img { display: none; }
+  .memora-flashcard-main .memora-flashcard-card { padding: 6px !important; }
+  .memora-flashcard-main > div:last-child { margin-top: 6px; }
+}
+
+.readon-reader-intro { padding: 2px 1px; font: 500 14px/1.65 'Noto Sans JP', sans-serif; color: #d8dff9; }
+.readon-reader-intro .readon-saved { margin: 0 0 8px; font-weight: 700; color: #9beccc; }
+.readon-reader-intro p > span { color: #ffe88e; font-weight: 700; }
+.readon-reading-mode { display: flex; gap: 8px; align-items: center; justify-content: space-between; flex-wrap: wrap; margin-bottom: 7px; }
+.readon-reading-mode > div { display: flex; padding: 3px; background: #0b1438; border: 1px solid #a0b9ff3d; border-radius: 16px; }
+.readon-reading-mode button {
+  color: #d8dffb; min-height: 44px; padding: 6px 12px; font-weight: 700; border-radius: 12px;
+}
+.readon-reading-mode button[aria-pressed="true"] { color: white; background: linear-gradient(125deg, #2d5da7, #6152ac); }
+.readon-paragraph-label { color: #b6e5ff; font-size: 14px; font-weight: 700; margin-bottom: 6px; }
+.memora-reader-document .readon-reader-intro + .memora-reader-sentence { margin-top: 12px; }
+.readon-quiz { min-height: 0; }
+.readon-quiz button { min-height: 44px; }
+.readon-quiz header button, .readon-quiz main > div > div:first-child button { flex-shrink: 0; white-space: nowrap; }
+.readon-question { overflow-wrap: anywhere; margin-bottom: 20px; }
+.readon-question button:disabled { cursor: default; }
+@media (max-width: 370px) {
+  .readon-reading-mode button { padding: 6px 9px; }
+  .readon-quiz header > div { gap: 6px; }
+  .readon-quiz header button, .readon-quiz main > div > div:first-child button { padding-inline: 8px; }
+}
+
+.readon-add-quiz button, .readon-add-quiz a { min-height: 44px; }
+.readon-add-quiz { font-family: 'Noto Sans JP', sans-serif; color: white; font-size: 16px; line-height: 1.65; }
+.readon-add-quiz a { white-space: nowrap; }
+.readon-add-quiz textarea { resize: vertical; }
+
+.memora-reader-screen [aria-label$="の単語情報"] { overflow-wrap: anywhere; }
+.memora-reader-screen [aria-label="単語情報を閉じる"] { min-width: 44px; min-height: 44px; }
+.create-home .create-home__action-copy small { text-wrap: balance; }
+@media (max-width: 370px) {
+  .create-home .create-home__persona-controls select { padding-left: 6px; padding-right: 20px; }
+}
+/* The illustrated surfaces stay navy even when the controls are light. */
+body.bg-gray-50 :is(.memora-material-card, .memora-modal, .memora-reader-document, .memora-reader-header, .memora-flashcard-header__title, .memora-empty-state)
+  :is(.text-gray-900, .text-gray-700, .text-gray-500):not(.bg-white, .bg-white\/90, .bg-gray-100, input, textarea, select),
+body.bg-gray-50 :is(.memora-reader-header__title, .memora-flashcard-status, .memora-import-preview, .readon-confirm) {
+  color: #edf1ff;
+}
+body.bg-gray-50 .memora-reader-sentence .bg-blue-50 { background-color: #1b3a65; }
+body.bg-gray-50 .memora-material-card .bg-white\/90,
+body.bg-gray-50 .readon-add-quiz > div {
+  color: #172240;
+}
+body.bg-gray-50 .readon-add-quiz :is(.readon-manual-copy, [role="alert"]) { color: #9f1239; }
+body.bg-gray-50 .readon-add-quiz [role="status"] { color: #065f46; }
+body.bg-gray-50 .readon-quiz button.bg-white.text-yellow-200 { color: #92400e; }
+body.bg-gray-50 .print-options { background-color: #151e41; }

@@ -19,6 +19,59 @@ export interface ReadingPromptConfig {
   angerSeed?: string;
 }
 
+export const READING_LEVELS = {
+  '日本の「英検1級」レベル': '1級',
+  '日本の「英検準1級」レベル': '準1級',
+  '日本の「英検2級」レベル': '2級',
+  '日本の「英検準2級プラス」レベル': '準2級＋',
+  '日本の「英検準2級」レベル': '準2級',
+  '日本の「英検3級」レベル': '3級',
+  '日本の「英検4級」レベル': '4級',
+  '日本の「英検5級」レベル': '5級',
+  'CEFR A1': 'A1',
+  'CEFR A2': 'A2',
+  'CEFR B1': 'B1',
+  'CEFR B2': 'B2',
+  'CEFR C1': 'C1',
+  'CEFR C2': 'C2',
+  '日本の「大学入学共通テスト英語」で高得点を狙えるレベル': '共テ',
+};
+
+export const READING_LENGTHS = {
+  '100': '100語',
+  '200': '200語',
+  '400': '400語',
+  '600': '600語',
+};
+
+export const readingTargets = (length: string) => {
+  const words = Number(length);
+  return {
+    cards: Math.max(6, Math.round(words / 20)),
+    questions: words <= 100 ? 2 : words <= 200 ? 3 : words <= 400 ? 4 : 5,
+    paragraphs: words <= 100 ? 2 : words <= 200 ? 3 : 4,
+  };
+};
+
+export const readingJsonExample = JSON.stringify({
+  cards: [{
+    front: 'visited', lemma: 'visit', back: '訪れた', pronunciation: '[ヴィ]ズィティド',
+    memo: '【語源・雑学】visit は人にも場所にも使えます。\n【覚え方】友達の家を訪れる場面を思い浮かべよう。\n【例文】We visited a small museum.',
+  }],
+  questions: [{
+    question: 'Why did the students visit the museum?',
+    choices: ['To buy a book.', 'To study local history.', 'To meet a singer.', 'To play a game.'],
+    correctAnswerIndex: 1,
+    explanation: '第2段落の to learn about the town’s past が根拠です。町の歴史を学ぶために訪れました。',
+  }],
+}, null, 2);
+
+export const questionInstructions = (length: string) => `【読後の確認問題】
+・本文と同じ回答内に、内容理解を問う4択問題を${readingTargets(length).questions}問作る。本文の主旨、理由や細部、言い換えをバランスよく扱い、本文だけを根拠に正解を1つに絞れるようにする。
+・questions は配列。各要素の question は問題文、choices は重複のない4つの選択肢。両方とも指定の英語レベルに合わせて英語で書く。選択肢に A. などの記号は付けない。
+・correctAnswerIndex は0〜3の整数。先頭は0、最後は3。正解の位置が偏らないようにし、正解番号と選択肢が一致するか検算する。
+・explanation は根拠がある段落と短い引用を含む日本語の解説。解答を問題文や選択肢に書き込まない。例の内容は使わず、今回の本文に合わせる。`;
+
 export const getReaderCompatibleRole = (role: string) =>
   role === 'やさしく導く先生' ? 'やさしく導く高校教師' : role;
 
@@ -105,6 +158,7 @@ export const buildReadingPrompt = ({
   inspirationSeed = '',
   angerSeed = '',
 }: ReadingPromptConfig) => {
+  const targets = readingTargets(length);
   const topicText = topic.trim() || '日本のラーメン文化';
   const requestText = additionalRequest.trim();
   const readerRole = getReaderCompatibleRole(role);
@@ -121,7 +175,7 @@ export const buildReadingPrompt = ({
 【最優先：アプリが正しく解析するための機械的ルール】
 ・最終回答は、教材データだけを出力する。挨拶、前置き、あとがき、Markdownコードフェンスは付けない。
 ・区切り行「----------」は、全出力中に独立した1行として厳密に2回だけ使う。英文、解説、JSON文字列、例文、背景知識の中では使わない。
-・最初の区切り行より前は、【解説担当】プロフィールと「英文1行→日本語訳1行→解説1行」の3行セットだけにする。
+・最初の区切り行より前は、【解説担当】プロフィール、各段落の先頭の「【段落】」だけの行、「英文1行→日本語訳1行→解説1行」の3行セットだけにする。
 ・英文1行には英文を1文だけ置き、漢字・ひらがな・カタカナなどの日本語文字を混ぜない。日本語の固有語も必要ならローマ字で書く。
 ・日本語訳と解説は、それぞれ物理的に1行で完結させ、途中改行しない。
 ・各文の間に番号、段落名、見出し、箇条書き、注釈を入れない。
@@ -133,6 +187,7 @@ export const buildReadingPrompt = ({
 役割: ${readerRole}
 性格: ${trait}
 
+【段落】
 [英語の原文一文]
 [その一文だけの自然な日本語訳]
 [解説] （AIが決めた名前）（${readerRole}）: [解説コメント]
@@ -143,14 +198,7 @@ export const buildReadingPrompt = ({
 
 （全文の文数だけ同じ3行セットを繰り返す）
 ----------
-[
-  {
-    "front": "ramen",
-    "back": "ラーメン、中華麺",
-    "pronunciation": "[ラ]ーメン",
-    "memo": "【語源・雑学】短く正確な情報。\\n【覚え方】音と意味を結ぶ短い覚え方。\\n【例文】対象語を使った自然で少し面白い英文。"
-  }
-]
+${readingJsonExample}
 ----------
 [背景知識を日本語で約400文字]
 
@@ -158,7 +206,7 @@ export const buildReadingPrompt = ({
 ・英語レベル: ${level}。必ずこのレベルを守り、特に語彙だけを不必要に難しくしない。
 ${buildKnowledgeDepthInstructions(knowledgeDepth)}
 ・長さ: 約${length}語。
-・論理構成: 4段落相当。導入→具体化→別角度または対比→まとめ、を基本にする。ただし、アプリ解析のため段落番号や段落見出しは出力しない。
+・論理構成: ${targets.paragraphs}段落。導入、具体例、まとめを意識し、各段落の最初の英文の直前には「【段落】」だけの行を1行置く。
 ・具体例を使い、一面的な礼賛や批判にせず、読み物として内容のあるバランスの取れた英文にする。
 ・事実、歴史、語源、統計、固有名詞を作り話で補わない。確信できない細部は断定せず、本文の主張に不要なら省く。
 ・独創性は、比喩、語呂、例文、キャラクターのリアクションに使い、事実の創作には使わない。
@@ -171,11 +219,12 @@ ${buildKnowledgeDepthInstructions(knowledgeDepth)}
 ・毎文に雑学を詰め込まない。雑学は、その文の理解に直接役立ち、確実性が高い場合だけ短く入れる。
 ・「命名した」「名前:」など、人物名ではない文字列を話者名に付けない。
 
-【単語JSON】
-・最初の区切り行と2つ目の区切り行の間には、有効なJSON配列だけを置く。
-・配列要素は厳密に30件。同じfrontを重複させず、単純な複数形や派生形だけで水増ししない。
-・各要素のキーは "front", "back", "pronunciation", "memo" の4つだけ。全て文字列にする。
+【単語と確認問題のJSON】
+・最初の区切り行と2つ目の区切り行の間には、cards と questions の2配列を持つ有効なJSONオブジェクトを1つだけ置く。
+・cards は約${targets.cards}枚を目安に、英文の長さに合わせて重要な単語を選ぶ。同じfrontを重複させず、単純な複数形や派生形だけで水増ししない。
+・単語カードの各要素のキーは "front", "lemma", "back", "pronunciation", "memo" の5つだけ。全て文字列にする。
 ・frontは、本文の英文行に実際に登場した綴りを使う。英単語だけにし、絵文字、発音、品詞記号を混ぜない。
+・lemmaは辞書の見出し語（動詞は原形、名詞は単数形）にする。変化していなければfrontと同じ語を入れる。
 ・backは本文中での意味を最初に置き、主要な意味を合計1〜3個にする。数合わせのため不自然な意味を足さない。
 ・pronunciationは一般的なカタカナ発音にし、最も強く読む部分を半角[ ]で1か所囲む。
 ・memoは必ず「【語源・雑学】→【覚え方】→【例文】」の順で、各見出しを1回だけ使う。3項目を1つの文字列にし、項目間の改行はJSON文字列内の \\n で表現する。
@@ -184,6 +233,8 @@ ${buildKnowledgeDepthInstructions(knowledgeDepth)}
 ${buildMnemonicRules()}
 ・【例文】は対象語を必ず使った自然な英語1文にする。少し笑える・意外な内容は歓迎する。追加要望やパーソナル設定は、自然に合う場合だけ活用する。
 ・JSONではダブルクォートを使い、末尾カンマ、コメント、Markdown、JSON前後の説明文を入れない。文字列内でダブルクォートが必要なら正しくエスケープする。
+
+${questionInstructions(length)}
 
 【背景知識】
 ・2つ目の区切り行の後に、この長文をより深く理解するための背景知識・関連情報・うんちくを日本語で約400文字書く。
@@ -195,13 +246,13 @@ ${buildMnemonicRules()}
 【出力前の内部検査】
 最終回答を出す前に、以下を内部で確認してください。検査結果や説明は出力しないでください。問題があれば内部で修正し、完成データだけを出してください。
 1. 区切り行「----------」が厳密に2回だけか。
-2. 全英文が「英文1行→訳1行→解説1行」の3行単位になっているか。
+2. 各段落の先頭に【段落】の行があり、全英文が「英文1行→訳1行→解説1行」の3行単位になっているか。
 3. 各英文行が1文だけで、日本語文字を含んでいないか。
 4. 全英文に対応する訳と解説が1つずつあるか。
 5. 解説者の名前と役割がプロフィールと全行で完全一致しているか。
 6. 解説が途中改行されていないか。
-7. 単語部分が構文上有効なJSON配列か。
-8. JSONが厳密に30件で、各要素のキーが4つだけか。
+7. JSONにはcardsとquestionsの両方があり、構文上正しいか。
+8. 単語は約${targets.cards}枚で原形を含み、確認問題は${targets.questions}問で正解と根拠が一致するか。
 9. frontの重複がなく、全frontが本文の英文行に実際に登場しているか。
 10. memoの3見出しが各1回、正しい順番か。
 11. JSON文字列内の改行・引用符が正しくエスケープされているか。

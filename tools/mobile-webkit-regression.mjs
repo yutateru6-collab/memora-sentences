@@ -322,6 +322,7 @@ const readerSnapshot = async page => page.evaluate(() => {
       scrollX: window.scrollX,
       horizontalOverflow: document.documentElement.scrollWidth > document.documentElement.clientWidth,
     },
+    intro: rect(document.querySelector('.readon-reader-intro')),
     guideCount: document.querySelectorAll('.memora-reader-guide').length,
     screen: rect(document.querySelector('.memora-reader-screen')),
     shell: rect(document.querySelector('.memora-world--read')),
@@ -374,7 +375,12 @@ const assertReaderLayout = (snapshot, label) => {
   if (snapshot.main.top < snapshot.header.bottom - 0.5) {
     throw new Error(`${label}: Reader content overlaps the header: ${JSON.stringify(snapshot)}`);
   }
-  const firstSentenceOffset = snapshot.first.top - snapshot.scroll.top;
+  const intro = snapshot.intro;
+  if (!intro || intro.top < snapshot.scroll.top - 0.5 || intro.height > 156
+      || snapshot.first.top < intro.bottom - 0.5 || snapshot.first.top >= snapshot.scroll.bottom) {
+    throw new Error(`${label}: reader controls obscure the first sentence: ${JSON.stringify(snapshot)}`);
+  }
+  const firstSentenceOffset = snapshot.first.top - snapshot.scroll.top - intro.height;
   if (firstSentenceOffset < -0.5 || firstSentenceOffset > 64) {
     throw new Error(`${label}: first sentence is covered or an obsolete guide still reserves space: ${JSON.stringify(snapshot)}`);
   }

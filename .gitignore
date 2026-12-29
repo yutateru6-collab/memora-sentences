@@ -29,3 +29,7 @@ dist-ssr
 /public/ai-export.html
 /public/ai-sample.json
 /public/llms.txt
+
+# Browser test captures
+/qa-artifacts/
+/qa-create-artifacts/

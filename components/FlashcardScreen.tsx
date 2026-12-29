@@ -66,78 +66,72 @@ const FlashcardScreen: React.FC<FlashcardScreenProps> = ({ cards, deckName, onBa
       ].filter((f): f is string => typeof f === 'string' && f.trim() !== '');
   }, [currentCard]);
 
-  const canGoToReader = duration && duration > 0;
+  const graded = useRef(new Set<number>());
+  const saving = useRef(false);
+  const [isSaving, setIsSaving] = useState(false);
+  const [saveError, setSaveError] = useState('');
 
   const handleGrade = useCallback(async (grade: Grade) => {
-      if (onSaveCardStats && currentCard) {
-           const newState = calculateSRS(currentCard.srsState, grade);
-           await onSaveCardStats(currentCard, newState);
+      if (saving.current || !currentCard || !showAnswer || isSessionComplete) return;
+      saving.current = true;
+      setIsSaving(true);
+      setSaveError('');
+      try {
+          await onSaveCardStats?.(currentCard, calculateSRS(currentCard.srsState, grade));
+          setShowAnswer(false);
+          setFaceIndex(0);
+          if (grade === 'again') {
+              // Show this same front immediately, even if this is the only
+              // card. Its persisted due date also survives leaving the screen.
+              graded.current.delete(currentIndex);
+              return;
+          }
+          graded.current.add(currentIndex);
+          const next = cards.findIndex((_, index) => !graded.current.has(index));
+          if (next < 0) setIsSessionComplete(true);
+          else setCurrentIndex(next);
+      } catch {
+          setSaveError('復習記録を保存できませんでした。空き容量を確認して、もう一度評価してください。');
+      } finally {
+          saving.current = false;
+          setIsSaving(false);
       }
-      
-      // Move to next
-      if (currentIndex < cards.length - 1) {
-          setCurrentIndex(prev => prev + 1);
-      } else {
-          setIsSessionComplete(true);
-      }
-  }, [currentCard, currentIndex, cards.length, onSaveCardStats]);
+  }, [cards, currentCard, currentIndex, onSaveCardStats, showAnswer, isSessionComplete]);
 
   const handleRestartSession = () => {
+      graded.current.clear();
       setCurrentIndex(0);
       setFaceIndex(0);
       setShowAnswer(false);
       setIsSessionComplete(false);
   };
 
-  // Legacy navigation for decks without SRS or manual browsing
-  const handleNextCard = useCallback(() => {
-    setCurrentIndex((prevIndex) => (prevIndex + 1) % cards.length);
-  }, [cards.length]);
-
-  const handlePrevCard = useCallback(() => {
-    setCurrentIndex((prevIndex) => (prevIndex - 1 + cards.length) % cards.length);
-  }, [cards.length]);
-
-  const handleCardClick = useCallback((e: React.MouseEvent<HTMLDivElement>) => {
-    if (faces.length === 0) return;
+  const handleCardClick = useCallback(() => {
+    if (!faces.length || saving.current || isSessionComplete) return;
     setShowAnswer(true);
-    setFaceIndex(prev => {
-        if (!showAnswer) return 1; // If hidden, show back (index 1 usually)
-        return (prev + 1) % faces.length; // Cycle
-    });
-  }, [faces.length, showAnswer]);
-  
+    setFaceIndex(prev => !showAnswer || prev + 1 >= faces.length ? 1 : prev + 1);
+  }, [faces.length, showAnswer, isSessionComplete]);
+
   useEffect(() => {
     const handleKeyDown = (e: KeyboardEvent) => {
-        if(e.key === 'ArrowRight') handleNextCard();
-        if(e.key === 'ArrowLeft') handlePrevCard();
-        if(e.key === ' ') {
-          e.preventDefault();
-           if (!showAnswer) {
-               setShowAnswer(true);
-               if (faces.length > 1) setFaceIndex(1);
-           } else {
-               // Space when answer shown -> Cycle faces
-               setFaceIndex(prev => (prev + 1) % faces.length);
-           }
-        };
-        // Shortcut keys for grading
-        if (showAnswer && onSaveCardStats) {
-            if (e.key === '1') handleGrade('again');
-            if (e.key === '2') handleGrade('hard');
-            if (e.key === '3') handleGrade('good');
-            if (e.key === '4') handleGrade('easy');
+        if (saving.current || isSessionComplete || isSettingsOpen || !cards.length || e.repeat) return;
+        if (e.key === 'ArrowRight' || e.key === 'ArrowLeft') {
+            const offset = e.key === 'ArrowRight' ? 1 : -1;
+            setCurrentIndex(prev => (prev + cards.length + offset) % cards.length);
         }
-    }
+        if (e.key === ' ' && !(e.target instanceof HTMLButtonElement)) {
+            e.preventDefault();
+            handleCardClick();
+        }
+        if (showAnswer && onSaveCardStats && /^[1-4]$/.test(e.key)) {
+            handleGrade((['again', 'hard', 'good', 'easy'] as const)[Number(e.key) - 1]);
+        }
+    };
     window.addEventListener('keydown', handleKeyDown);
     return () => window.removeEventListener('keydown', handleKeyDown);
-  }, [handleNextCard, handlePrevCard, faces.length, showAnswer, onSaveCardStats, handleGrade]);
+  }, [cards.length, showAnswer, onSaveCardStats, handleGrade, handleCardClick, isSessionComplete, isSettingsOpen]);
 
-  // Visual state
-  const frontContentIndex = 0; // Always front first
-  // If showAnswer is true, we show faceIndex (which cycles). If false, we show 0.
-  const displayIndex = showAnswer ? (faceIndex === 0 ? 1 : faceIndex) : 0; 
-  
+  const displayIndex = showAnswer ? faceIndex : 0;
   const content = faces[displayIndex] || '';
   const isBack = displayIndex > 0;
 
@@ -182,7 +176,7 @@ const FlashcardScreen: React.FC<FlashcardScreenProps> = ({ cards, deckName, onBa
                 </button>
             )}
             <div className="relative" ref={settingsContainerRef}>
-                <button onClick={() => setIsSettingsOpen(prev => !prev)} className={`p-2 rounded-full transition-colors ${T.button} hover:bg-white/20`}>
+                <button onClick={() => setIsSettingsOpen(prev => !prev)} aria-label="カードの表示設定" className={`p-2 rounded-full transition-colors ${T.button} hover:bg-white/20`}>
                     <SettingsIcon className="h-6 w-6" />
                 </button>
               {isSettingsOpen && (
@@ -223,20 +217,26 @@ const FlashcardScreen: React.FC<FlashcardScreenProps> = ({ cards, deckName, onBa
             />}
             <div className={`memora-flashcard-status absolute top-0 left-0 text-sm ${T.textMuted}`}>
                 <span>{currentIndex + 1} / {cards.length}</span>
-                {currentCard.srsState && (
+                {currentCard.srsState?.interval === 0 && <span role="status">もう一度挑戦</span>}
+                {currentCard.srsState && currentCard.srsState.interval > 0 && (
                     <span>
-                        次の復習：{new Date(currentCard.srsState.dueDate).toLocaleDateString('ja-JP')}
+                        {currentCard.srsState.dueDate <= Date.now() ? '復習の時間です'
+                            : `次の復習 ${new Date(currentCard.srsState.dueDate).toLocaleDateString('ja-JP')}`}
                     </span>
                 )}
                 {!currentCard.srsState && <span>新しいカード</span>}
             </div>
             
-            <div 
+            <button type="button" disabled={isSaving}
                 className={`memora-flashcard-card w-full max-w-3xl h-80 sm:h-96 rounded-xl shadow-2xl flex flex-col items-center justify-center p-8 border ${T.border} cursor-pointer overflow-hidden transition-all duration-300 ${isBack ? `${T.highlightBg} is-back` : T.panelBg}`}
                 onClick={handleCardClick}
             >
-                 <div className="text-4xl sm:text-5xl font-bold text-center overflow-y-auto max-h-full w-full flex-grow flex items-center justify-center" style={{ fontSize: `${fontSize}%`, fontFamily: fontFamily }}>
-                    <span className="whitespace-pre-wrap">{content}</span>
+                 <div key={displayIndex} className="text-4xl sm:text-5xl font-bold text-center overflow-y-auto max-h-full w-full flex-grow flex flex-col" style={{ fontSize: `${fontSize}%`, fontFamily: fontFamily }}>
+                    <span className="whitespace-pre-wrap my-auto">{content}
+                       {!isBack && currentCard.lemma && currentCard.lemma !== currentCard.front && (
+                         <small className="block mt-2 text-base font-normal">原形 {currentCard.lemma}</small>
+                       )}
+                    </span>
                  </div>
                  
                  {/* Pagination dots */}
@@ -247,27 +247,28 @@ const FlashcardScreen: React.FC<FlashcardScreenProps> = ({ cards, deckName, onBa
                         ))}
                     </div>
                  )}
-            </div>
+            </button>
         </div>
 
+        {saveError && <p role="alert" className="text-red-200">{saveError}</p>}
         {/* Footer Controls */}
-        <div className="w-full max-w-3xl flex flex-col items-center mt-6 h-24 justify-end">
+        <div className="w-full max-w-3xl flex flex-col items-center mt-4 flex-shrink-0 justify-end">
             {showAnswer ? (
                  /* SRS Buttons */
                 <div className="memora-grade-grid grid grid-cols-2 sm:grid-cols-4 gap-2 w-full animate-fade-in">
-                    <button onClick={() => handleGrade('again')} className="flex flex-col items-center justify-center p-3 rounded-lg bg-red-500/20 hover:bg-red-500/30 border border-red-500 text-red-200 transition-colors">
+                    <button disabled={isSaving} onClick={() => handleGrade('again')} className="flex flex-col items-center justify-center p-3 rounded-lg bg-red-500/20 hover:bg-red-500/30 border border-red-500 text-red-200 transition-colors">
                         <span className="font-bold">もう一度</span>
                         <span className="text-xs opacity-70">{getNextReviewText('again', currentCard.srsState)}</span>
                     </button>
-                    <button onClick={() => handleGrade('hard')} className="flex flex-col items-center justify-center p-3 rounded-lg bg-orange-500/20 hover:bg-orange-500/30 border border-orange-500 text-orange-200 transition-colors">
+                    <button disabled={isSaving} onClick={() => handleGrade('hard')} className="flex flex-col items-center justify-center p-3 rounded-lg bg-orange-500/20 hover:bg-orange-500/30 border border-orange-500 text-orange-200 transition-colors">
                         <span className="font-bold">むずかしい</span>
                          <span className="text-xs opacity-70">{getNextReviewText('hard', currentCard.srsState)}</span>
                     </button>
-                    <button onClick={() => handleGrade('good')} className="flex flex-col items-center justify-center p-3 rounded-lg bg-green-500/20 hover:bg-green-500/30 border border-green-500 text-green-200 transition-colors">
+                    <button disabled={isSaving} onClick={() => handleGrade('good')} className="flex flex-col items-center justify-center p-3 rounded-lg bg-green-500/20 hover:bg-green-500/30 border border-green-500 text-green-200 transition-colors">
                         <span className="font-bold">できた</span>
                          <span className="text-xs opacity-70">{getNextReviewText('good', currentCard.srsState)}</span>
                     </button>
-                    <button onClick={() => handleGrade('easy')} className="flex flex-col items-center justify-center p-3 rounded-lg bg-blue-500/20 hover:bg-blue-500/30 border border-blue-500 text-blue-200 transition-colors">
+                    <button disabled={isSaving} onClick={() => handleGrade('easy')} className="flex flex-col items-center justify-center p-3 rounded-lg bg-blue-500/20 hover:bg-blue-500/30 border border-blue-500 text-blue-200 transition-colors">
                         <span className="font-bold">かんたん</span>
                          <span className="text-xs opacity-70">{getNextReviewText('easy', currentCard.srsState)}</span>
                     </button>
@@ -275,7 +276,7 @@ const FlashcardScreen: React.FC<FlashcardScreenProps> = ({ cards, deckName, onBa
             ) : (
                 /* Show Answer Button */
                 <button 
-                    onClick={() => setShowAnswer(true)}
+                    onClick={handleCardClick}
                     className={`w-full py-4 rounded-xl ${T.accentBg} hover:brightness-110 text-white font-bold text-lg shadow-lg transform transition-all active:scale-95`}
                 >
                     答えを表示
@@ -292,7 +293,7 @@ const FlashcardScreen: React.FC<FlashcardScreenProps> = ({ cards, deckName, onBa
             <h2 id="review-complete-title">今日の復習、おわり！</h2>
             <span>{cards.length}枚クリアしました</span>
             <div>
-              <button type="button" onClick={handleRestartSession}>もう一度</button>
+              <button type="button" onClick={handleRestartSession}>最初から復習</button>
               <button type="button" className="is-primary" onClick={onBack}>ライブラリへ</button>
             </div>
           </div>

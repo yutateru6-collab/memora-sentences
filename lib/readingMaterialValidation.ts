@@ -1,3 +1,4 @@
+import { parseQuestions } from './quiz.ts';
 const JAPANESE_RE = /[ぁ-んァ-ン一-龯]/;
 const ENGLISH_RE = /[A-Za-z]/;
 const SEPARATOR = '----------';
@@ -92,7 +93,7 @@ export const validateGeneratedReadingMaterial = (rawValue: string): ReadingMater
   if (!profile.role) errors.push('解説担当の「役割:」がありません。');
   if (!profile.trait) errors.push('解説担当の「性格:」がありません。');
 
-  const contentLines = transcriptLines.slice(profile.contentStart);
+  const contentLines = transcriptLines.slice(profile.contentStart).filter(line => !/^【(?:第\s*\d+\s*)?段落(?:\s*\d+)?】$/.test(line));
   if (contentLines.length === 0) {
     errors.push('英文・日本語訳・解説がありません。');
   } else if (contentLines.length % 3 !== 0) {
@@ -134,12 +135,18 @@ export const validateGeneratedReadingMaterial = (rawValue: string): ReadingMater
 
   let cardCount: number | null = null;
   try {
-    const parsed = JSON.parse(wordJsonText);
+    const block = JSON.parse(wordJsonText);
+    const parsed = Array.isArray(block) ? block : block?.cards;
+    if (!Array.isArray(block)) {
+      try { parseQuestions(block?.questions); } catch (err) {
+        errors.push(err instanceof Error ? err.message : '確認問題を確認してください。');
+      }
+    }
     if (!Array.isArray(parsed)) {
       errors.push('単語部分はJSON配列にしてください。');
     } else {
       cardCount = parsed.length;
-      if (parsed.length !== 30) errors.push(`単語カードは厳密に30件必要です（現在 ${parsed.length} 件）。`);
+      if (!cardCount) errors.push('単語カードが0枚です。');
 
       const seenFronts = new Set<string>();
       const englishCorpus = englishSentences.join(' ');
@@ -151,9 +158,12 @@ export const validateGeneratedReadingMaterial = (rawValue: string): ReadingMater
           return;
         }
 
-        const keys = Object.keys(item).sort();
+        if ((!Array.isArray(block) || 'lemma' in item) && (typeof item.lemma !== 'string' || !item.lemma.trim())) {
+          errors.push(`${cardLabel}の原形（lemma）を確認してください。`);
+        }
+        const keys = Object.keys(item).filter(key => key !== 'lemma').sort();
         if (keys.length !== ALLOWED_CARD_KEYS.length || keys.some((key, keyIndex) => key !== ALLOWED_CARD_KEYS[keyIndex])) {
-          errors.push(`${cardLabel}のキーは front / back / pronunciation / memo の4つだけにしてください。`);
+          errors.push(`${cardLabel}には front / lemma / back / pronunciation / memo を指定してください。`);
         }
 
         for (const key of ALLOWED_CARD_KEYS) {

@@ -1,6 +1,6 @@
 
 import React, { useState, useRef, useEffect, useMemo } from 'react';
-import { StoredMaterial, StoredFolder, TranscriptEntry, Word } from '../types';
+import { StoredMaterial, StoredFolder } from '../types';
 import { Theme, Themes } from '../App';
 import TrashIcon from './icons/TrashIcon';
 import FolderIcon from './icons/FolderIcon';
@@ -9,19 +9,14 @@ import PlusIcon from './icons/PlusIcon';
 import XMarkIcon from './icons/XMarkIcon';
 import SettingsIcon from './icons/SettingsIcon';
 import { getMaterialById } from '../lib/db';
-import { prepareReadingMaterialImport } from '../lib/readingMaterialImport';
+import { attachTimings, downloadTeachingMaterial, prepareMaterial, prepareTimedMaterial, type NewMaterial } from '../lib/materials';
+import { parseStoredCards } from '../lib/cards';
 
 interface UploadScreenProps {
   onBack: () => void;
-  onLoad: (data: {
-    name: string;
-    mediaFile?: File;
-    textFile?: File;
-    wordFile?: File;
-    wordContent?: string;
-    plainTextContent?: string;
-    thumbnail?: string;
-  }) => Promise<boolean>;
+  onLoad: (data: NewMaterial) => Promise<boolean>;
+  onOpenSample: () => void;
+  sampleDisabled: boolean;
   error: string | null;
   onClearError?: () => void;
   storedMaterials: StoredMaterial[];
@@ -36,7 +31,6 @@ interface UploadScreenProps {
   onStudy: (id: number) => void;
   onGame: (id: number) => void;
   onStartQuiz: (id: number) => void;
-  onLoadBoard?: (data: any) => void; // New prop for board data
   T: Theme;
   setTheme: (themeName: string) => void;
   themes: Themes;
@@ -100,15 +94,15 @@ const DailyQuestBanner: React.FC<{ count: number; onStart: () => void; T: Theme 
     return (
         <div className="w-full mb-8 animate-fade-in">
             <div className={`relative w-full rounded-2xl overflow-hidden shadow-2xl group cursor-pointer border border-yellow-500/30 bg-gradient-to-r from-orange-900/80 to-amber-900/80`} onClick={onStart}>
-                <div className="absolute inset-0 bg-[url('https://www.transparenttextures.com/patterns/cubes.png')] opacity-20" />
+
                 <div className="p-6 sm:p-8 flex flex-col sm:flex-row items-center justify-between gap-6 relative z-10">
                     <div>
                         <div className="flex items-center gap-2 mb-2">
                              <span className="text-2xl">🔥</span>
-                             <h2 className="text-xl md:text-2xl font-bold text-white drop-shadow-md">今日のクエスト</h2>
+                             <h2 className="text-xl md:text-2xl font-bold text-white drop-shadow-md">今日の復習</h2>
                         </div>
                         <p className="text-orange-100 text-sm md:text-base font-medium">
-                            忘却曲線に基づき、今日復習すべきカードが <span className="text-xl md:text-2xl font-bold text-white">{count}</span> 枚あります。
+                            復習の時間になったカードが <span className="text-xl md:text-2xl font-bold text-white">{count}</span> 枚あります。
                         </p>
                     </div>
                     <button 
@@ -136,13 +130,21 @@ const MaterialCard: React.FC<{
     onGame: (id: number) => void;
     onStartQuiz: (id: number) => void;
     T: Theme;
-    onLoadBoard?: (data: any) => void;
-}> = ({ material, isDeleteMode, storedFolders, onLoadFromDB, onDeleteFromDB, onUpdateMaterial, setEditingMaterialId, thumbnailInputRef, onStudy, onGame, onStartQuiz, T, onLoadBoard }) => {
+}> = ({ material, isDeleteMode, storedFolders, onLoadFromDB, onDeleteFromDB, onUpdateMaterial, setEditingMaterialId, thumbnailInputRef, onStudy, onGame, onStartQuiz, T }) => {
     const [isAddingBgm, setIsAddingBgm] = useState(false);
     const [isAddingWordFile, setIsAddingWordFile] = useState(false);
     const [isAddingFile, setIsAddingFile] = useState(false);
     const [isEditingFolder, setIsEditingFolder] = useState(false);
     
+    const [shareMessage, setShareMessage] = useState('');
+    const handleShare = async () => {
+        try {
+            await downloadTeachingMaterial(await getMaterialById(material.id));
+            setShareMessage('教材ファイルを作成しました。');
+        } catch (err) {
+            setShareMessage(err instanceof Error ? err.message : '教材を書き出せませんでした。');
+        }
+    };
     const [isPasting, setIsPasting] = useState(false);
     const [pasteContent, setPasteContent] = useState('');
     const [contentStats, setContentStats] = useState({ readingWords: 0, wordCards: 0, quizQuestions: 0 });
@@ -167,8 +169,7 @@ const MaterialCard: React.FC<{
                     }
                 }
                 if (fullMaterial.wordFile) {
-                    const parsed = JSON.parse(await fullMaterial.wordFile.text());
-                    wordCards = countArray(parsed) || countArray(parsed?.cards) || countArray(parsed?.words);
+                    wordCards = parseStoredCards(await fullMaterial.wordFile.text()).length;
                 }
                 if (fullMaterial.quizFile) {
                     const parsed = JSON.parse(await fullMaterial.quizFile.text());
@@ -182,7 +183,7 @@ const MaterialCard: React.FC<{
         };
         loadContentStats();
         return () => { active = false; };
-    }, [material.id, material.hasTextFile, material.hasWordFile, material.hasQuizFile]);
+    }, [material]);
 
     const folderName = material.folderId ? storedFolders.find(f => f.id === material.folderId)?.name : 'フォルダなし';
 
@@ -192,147 +193,50 @@ const MaterialCard: React.FC<{
         setIsAddingBgm(false);
         e.target.value = '';
     };
+    const [attachmentError, setAttachmentError] = useState('');
+    const [isAttaching, setIsAttaching] = useState(false);
+
+    const saveAttachment = async (source: string | File, kind: 'words' | 'timing' | 'media') => {
+        if (isAttaching) return;
+        setAttachmentError('');
+        setIsAttaching(true);
+        try {
+            if (kind === 'timing') {
+                const existing = await getMaterialById(material.id);
+                const text = typeof source === 'string' ? source : await source.text();
+                const textFile = await attachTimings(text, existing.textFile);
+                await onUpdateMaterial(material.id, { textFile });
+                setPasteContent('');
+                setIsPasting(false);
+                onLoadFromDB(material.id);
+            } else if (source instanceof File) {
+                await onUpdateMaterial(material.id, kind === 'words' ? { wordFile: source } : { mediaFile: source });
+            }
+        } catch (error) {
+            setAttachmentError(error instanceof Error ? error.message : 'データを保存できませんでした。');
+        } finally {
+            setIsAttaching(false);
+            setIsAddingFile(false);
+            setIsAddingWordFile(false);
+        }
+    };
     const handleWordFileChange = (e: React.ChangeEvent<HTMLInputElement>) => {
         const file = e.target.files?.[0];
-        if (file) onUpdateMaterial(material.id, { wordFile: file });
-        setIsAddingWordFile(false);
+        if (file) void saveAttachment(file, 'words');
         e.target.value = '';
     };
     const handleFileChange = (e: React.ChangeEvent<HTMLInputElement>) => {
         const file = e.target.files?.[0];
         if (file) {
-            const isAudioVideo = file.type.startsWith('audio/') || file.type.startsWith('video/') || /\.(mp3|m4a|mp4|mov|wav|ogg|flac)$/i.test(file.name);
             const isText = file.type === 'application/json' || file.type === 'text/plain' || /\.(json|txt)$/i.test(file.name);
-            if (isAudioVideo) onUpdateMaterial(material.id, { mediaFile: file });
-            else if (isText) onUpdateMaterial(material.id, { textFile: file });
-            else onUpdateMaterial(material.id, { mediaFile: file });
+            void saveAttachment(file, isText ? 'timing' : 'media');
         }
-        setIsAddingFile(false);
         e.target.value = '';
     };
-    
-    const normalize = (str: string) => str.replace(/[^a-zA-Z0-9]/g, '').toLowerCase();
-    const handlePasteSave = async () => {
-         if (!pasteContent.trim()) return;
-        
-        try {
-            const cleanedContent = pasteContent.trim()
-                .replace(/^```json\s*/, '')
-                .replace(/^```\s*/, '')
-                .replace(/\s*```$/, '');
-
-            const parsedData = JSON.parse(cleanedContent);
-
-            // Check if it is Board Data or Amazon Data
-            if ((parsedData.posts || parsedData.mode === 'amazon') && onLoadBoard) {
-                if (parsedData.posts || parsedData.product) {
-                    const contentToSave = JSON.stringify(parsedData);
-                    const fileName = parsedData.mode === 'amazon' ? 'amazon_data.json' : 'board_data.json';
-                    const file = new File([new Blob([contentToSave], { type: 'application/json' })], fileName, { type: 'application/json' });
-                    await onUpdateMaterial(material.id, { textFile: file });
-                    setIsPasting(false);
-                    setPasteContent('');
-                    setIsAddingFile(false);
-                    onLoadFromDB(material.id);
-                    return;
-                }
-            }
-
-            let finalEntries: TranscriptEntry[] = [];
-            let flatTimestamps: Word[] | null = null;
-            let sentenceEntries: TranscriptEntry[] | null = null;
-
-            if (Array.isArray(parsedData)) {
-                sentenceEntries = parsedData as TranscriptEntry[];
-            } else if (parsedData.timestamps && Array.isArray(parsedData.timestamps)) {
-                flatTimestamps = parsedData.timestamps as Word[];
-            } else {
-                 throw new Error("Invalid format: Expected array or object with 'timestamps', 'posts', or 'mode: amazon'");
-            }
-            
-             if (flatTimestamps) {
-                 if (!material.hasTextFile) {
-                     alert("エラー: タイムスタンプを適用するためのテキストが見つかりません。先にテキストを追加してください。");
-                     return;
-                 }
-                 const fullMaterial = await getMaterialById(material.id);
-                 if (!fullMaterial.textFile) throw new Error("Text file missing");
-                 
-                 const text = await fullMaterial.textFile.text();
-                 const existingEntries = JSON.parse(text) as TranscriptEntry[];
-                 let tsIndex = 0;
-                 finalEntries = existingEntries.map(entry => {
-                     const targetClean = normalize(entry.english);
-                     if (targetClean.length === 0) return { ...entry, words: [], start: 0, end: 0 };
-                     let accumulatedClean = "";
-                     const newWords: Word[] = [];
-                     let start = Infinity;
-                     let end = -Infinity;
-
-                     while (flatTimestamps && tsIndex < flatTimestamps.length) {
-                         const ts = flatTimestamps[tsIndex];
-                         const tsWordClean = normalize(ts.word);
-                         if (accumulatedClean.length + tsWordClean.length > targetClean.length) {
-                             const overrun = (accumulatedClean.length + tsWordClean.length) - targetClean.length;
-                             const underrun = targetClean.length - accumulatedClean.length;
-                             if (underrun < overrun && newWords.length > 0) break;
-                         }
-                         accumulatedClean += tsWordClean;
-                         newWords.push(ts);
-                         if (ts.start < start) start = ts.start;
-                         if (ts.end > end) end = ts.end;
-                         tsIndex++;
-                         if (accumulatedClean.length >= targetClean.length) break;
-                     }
-                     if (newWords.length === 0) return { ...entry, words: [], start: 0, end: 0 };
-                     return { ...entry, start: start === Infinity ? 0 : start, end: end === -Infinity ? 0 : end, words: newWords };
-                 });
-
-            } else if (sentenceEntries) {
-                  finalEntries = sentenceEntries; 
-                  if (material.hasTextFile) {
-                      try {
-                        const fullMaterial = await getMaterialById(material.id);
-                        if (fullMaterial.textFile) {
-                            const text = await fullMaterial.textFile.text();
-                            const existing = JSON.parse(text);
-                            if (Array.isArray(existing)) {
-                                finalEntries = sentenceEntries.map((ent, i) => {
-                                    const ex = existing[i];
-                                    if (ex) return { ...ent, japanese: ex.japanese || ent.japanese, explanation: ex.explanation || ent.explanation };
-                                    return ent;
-                                });
-                                 if (existing.length > 0 && existing[0].explanation) {
-                                    const existingExpl = existing[0].explanation;
-                                    if (finalEntries.length > 0) {
-                                        const newExpl = finalEntries[0].explanation || '';
-                                        if (!newExpl.includes('__PERSONA_PROFILE__') && existingExpl.includes('__PERSONA_PROFILE__')) {
-                                            const match = existingExpl.match(/(__PERSONA_PROFILE__[\s\S]*?__END_PERSONA__)/);
-                                            if (match) finalEntries[0].explanation = match[1] + newExpl;
-                                        }
-                                        const bgMatch = existingExpl.match(/(__BACKGROUND_INFO__[\s\S]*?__END_BACKGROUND__)/);
-                                        if (bgMatch) {
-                                             if(!finalEntries[0].explanation?.includes('__BACKGROUND_INFO__')) finalEntries[0].explanation = (finalEntries[0].explanation || '') + bgMatch[1];
-                                        }
-                                    }
-                                 }
-                            }
-                        }
-                      } catch(e) { console.warn("Merge failed", e); }
-                  }
-            }
-            const contentToSave = JSON.stringify(finalEntries);
-            const file = new File([new Blob([contentToSave], { type: 'application/json' })], 'timestamp.json', { type: 'application/json' });
-            await onUpdateMaterial(material.id, { textFile: file });
-            setIsPasting(false);
-            setPasteContent('');
-            setIsAddingFile(false);
-            onLoadFromDB(material.id);
-
-        } catch (e) {
-            console.error(e);
-            alert("エラー: データの解析に失敗しました。\n" + (e instanceof Error ? e.message : ""));
-        }
+    const closePaste = () => {
+        if (isAttaching) return;
+        setIsPasting(false);
+        setAttachmentError('');
     };
 
     return (
@@ -400,22 +304,23 @@ const MaterialCard: React.FC<{
 
                     <div className="memora-material-card__meta" aria-label="教材に含まれる学習内容">
                         {(material.hasTextFile || material.duration) && <span>読む{contentStats.readingWords > 0 ? `・約${contentStats.readingWords}語` : ''}</span>}
-                        {material.hasWordFile && <span>単語{contentStats.wordCards > 0 ? contentStats.wordCards : ''}</span>}
-                        {material.hasQuizFile && <span>クイズ{contentStats.quizQuestions > 0 ? contentStats.quizQuestions : ''}</span>}
+                        {material.hasWordFile && <span>単語{contentStats.wordCards}枚</span>}
+                        {material.hasQuizFile && <span>確認問題{contentStats.quizQuestions}問</span>}
                     </div>
 
-                     {!isDeleteMode && (
+                    {!isPasting && attachmentError && <p role="alert" className="readon-warning">{attachmentError}</p>}
+                    {!isDeleteMode && (
                         <div className="flex items-center justify-end gap-2 mb-3">
                              {/* Dynamic Add Buttons */}
                              {isAddingFile ? (
                                 <div className={`absolute inset-x-2 bottom-16 z-10 p-2 rounded-lg shadow-xl ${T.panelBg} border ${T.border} flex items-center justify-between gap-2 animate-fade-in`}>
                                      <label className="flex-grow text-xs text-center cursor-pointer hover:text-sky-400 p-1">
                                         ファイル
-                                        <input type="file" accept="audio/*,video/*,.json,.txt" onChange={handleFileChange} className="hidden" />
+                                        <input type="file" aria-label="音源またはタイムスタンプ" accept="audio/*,video/*,.json,.txt" onChange={handleFileChange} className="hidden" />
                                     </label>
                                     <span className={`text-xs ${T.textMuted}`}>|</span>
                                      <button 
-                                        onClick={(e) => { e.stopPropagation(); setIsPasting(true); }}
+                                        onClick={(e) => { e.stopPropagation(); setAttachmentError(''); setIsPasting(true); }}
                                         className="flex-grow text-xs text-center hover:text-sky-400 p-1"
                                      >
                                         貼付
@@ -471,28 +376,39 @@ const MaterialCard: React.FC<{
                             </>
                         )}
                          {material.hasQuizFile && (
-                             <button onClick={(e) => {e.stopPropagation(); onStartQuiz(material.id)}} className={`py-1.5 bg-indigo-600 hover:bg-indigo-500 text-white rounded-md font-semibold text-xs transition-colors ${!material.hasWordFile ? 'col-span-2' : ''}`}>
-                                クイズ
+                             <button onClick={(e) => {e.stopPropagation(); onStartQuiz(material.id)}} className={`py-1.5 bg-indigo-600 hover:bg-indigo-500 text-white rounded-md font-semibold text-xs transition-colors col-span-2`}>
+                                確認問題を解く
                             </button>
                         )}
                     </div>
+                    {!isDeleteMode && material.hasTextFile && material.materialKind !== 'other' && contentStats.readingWords > 0 && (
+                      <details className="readon-share" onClick={event => event.stopPropagation()}>
+                        <summary>教材を書き出す・共有する</summary>
+                        <p>本文・訳・解説・単語・確認問題と正解を保存します。個人メモ、復習記録、画像、音声は含みません。</p>
+                        <button type="button" onClick={handleShare}>共有用ファイルを保存</button>
+                        {shareMessage && <p role="status">{shareMessage}</p>}
+                        <p>受け取った人は「教材を追加」からファイルを選べます。正解を伏せて配る場合は読解画面のPDFで「生徒用」を選んでください。</p>
+                      </details>
+                    )}
                 </div>
             </article>
               {isPasting && (
-                 <div className="fixed inset-0 bg-black/70 z-50 flex items-center justify-center p-4" onClick={(e) => { e.stopPropagation(); setIsPasting(false); }}>
-                    <div className={`${T.containerBg} p-6 rounded-lg shadow-xl max-w-lg w-full border ${T.border}`} onClick={e => e.stopPropagation()}>
-                        <h3 className={`text-lg font-bold ${T.textPrimary} mb-4`}>データを貼り付け</h3>
+                 <div className="fixed inset-0 bg-black/70 z-50 flex items-center justify-center p-4" onClick={(e) => { e.stopPropagation(); closePaste(); }}>
+                    <div className={`${T.containerBg} p-5 rounded-lg shadow-xl max-w-lg max-h-[90dvh] overflow-y-auto w-full border ${T.border}`} onClick={e => e.stopPropagation()}>
+                        <h3 className={`text-lg font-bold ${T.textPrimary} mb-4`}>タイムスタンプを貼り付け</h3>
                          <textarea
                             value={pasteContent}
-                            onChange={(e) => setPasteContent(e.target.value)}
-                            placeholder="JSONデータ、またはタイムスタンプデータをここに貼り付けてください..."
+                            aria-label="追加するタイムスタンプ"
+                            onChange={(e) => { setPasteContent(e.target.value); setAttachmentError(''); }}
+                            placeholder="文の配列、または timestamps を含むJSONを貼り付けてください"
                             rows={10}
                             className={`w-full p-2 text-sm ${T.button} ${T.textSecondary} rounded-md border ${T.border} focus:outline-none focus:ring-2 ${T.ring} font-mono mb-4`}
                             autoFocus
                         />
-                        <div className="flex justify-end gap-2">
-                             <button onClick={() => setIsPasting(false)} className={`px-4 py-2 text-sm ${T.button} rounded-md`}>キャンセル</button>
-                             <button onClick={handlePasteSave} className={`px-4 py-2 text-sm ${T.accentBg} hover:brightness-110 text-white rounded-md`}>保存</button>
+                        {attachmentError && <p role="alert" className={T.textPrimary}>{attachmentError}</p>}
+                        <div className="flex justify-end gap-2 mt-3">
+                             <button onClick={closePaste} className={`px-4 py-2 text-sm ${T.button} rounded-md`}>キャンセル</button>
+                             <button disabled={isAttaching || !pasteContent.trim()} onClick={() => saveAttachment(pasteContent, 'timing')} className={`px-4 py-2 text-sm ${T.accentBg} hover:brightness-110 text-white rounded-md`}>保存</button>
                         </div>
                     </div>
                  </div>
@@ -545,10 +461,13 @@ const ConfirmDeleteButton: React.FC<{ onDelete: () => void; itemType: 'file' | '
     return <button type="button" onClick={handleClick} className={`relative z-50 p-2 rounded-full transition-all duration-200 flex items-center justify-center flex-shrink-0 cursor-pointer shadow-md ${confirming ? 'bg-red-600 text-white w-auto px-3' : 'bg-red-500 text-white w-8 h-8 hover:bg-red-600'}`} title={confirming ? "クリックして削除" : "削除"}>{confirming ? <span className="text-xs font-bold whitespace-nowrap">削除?</span> : <TrashIcon className="w-4 h-4 pointer-events-none" />}</button>;
 };
 
-const UploadScreen: React.FC<UploadScreenProps> = ({ onBack, onLoad, error, onClearError, storedMaterials, storedFolders, onLoadFromDB, onDeleteFromDB, onUpdateMaterial, onAddFolder, onUpdateFolder, onDeleteFolder, onGoToDeckList, onStudy, onGame, onStartQuiz, onLoadBoard, T, setTheme, themes, dueCardCount = 0, onStartDailyReview, initialOpenPasteJson, onClearPasteJson }) => {
+const UploadScreen: React.FC<UploadScreenProps> = ({ onBack, onLoad, onOpenSample, sampleDisabled, error, onClearError, storedMaterials, storedFolders, onLoadFromDB, onDeleteFromDB, onUpdateMaterial, onAddFolder, onUpdateFolder, onDeleteFolder, onGoToDeckList, onStudy, onGame, onStartQuiz, T, setTheme, themes, dueCardCount = 0, onStartDailyReview, initialOpenPasteJson, onClearPasteJson }) => {
   const [mediaFile, setMediaFile] = useState<File | null>(null);
-  const [textFile, setTextFile] = useState<File | null>(null);
-  const [wordFile, setWordFile] = useState<File | null>(null);
+  const [fileBusy, setFileBusy] = useState(false);
+  const [fileError, setFileError] = useState('');
+  const [textOnlyConfirmed, setTextOnlyConfirmed] = useState(false);
+  const [wordFileName, setWordFileName] = useState('');
+  const [textFileName, setTextFileName] = useState('');
   const [materialName, setMaterialName] = useState('');
   const [wordContent, setWordContent] = useState('');
   const [plainTextContent, setPlainTextContent] = useState('');
@@ -729,8 +648,33 @@ const UploadScreen: React.FC<UploadScreenProps> = ({ onBack, onLoad, error, onCl
   useEffect(() => { if (isCreatingFolder) newFolderInputRef.current?.focus(); }, [isCreatingFolder]);
 
   const handleMediaFileChange = (e: React.ChangeEvent<HTMLInputElement>) => { const file = e.target.files?.[0]; if (file) { setMediaFile(file); if (!materialName) setMaterialName(file.name.replace(/\.[^/.]+$/, "")); } };
-  const handleTextFileChange = (e: React.ChangeEvent<HTMLInputElement>) => { setTextFile(e.target.files?.[0] || null); };
-  const handleWordFileChange = (e: React.ChangeEvent<HTMLInputElement>) => { setWordFile(e.target.files?.[0] || null); if (e.target.files?.[0]) setWordContent(''); };
+  const handleDataFile = async (event: React.ChangeEvent<HTMLInputElement>, kind: 'material' | 'words' | 'timing') => {
+      const file = event.target.files?.[0];
+      event.target.value = '';
+      if (!file) return;
+      setFileBusy(true);
+      setFileError('');
+      onClearError?.();
+      try {
+          const value = await file.text();
+          if (!value.trim()) throw new Error('空のファイルです。データが入ったファイルを選んでください。');
+          setTextOnlyConfirmed(false);
+          if (kind === 'words') {
+              setWordContent(value);
+              setWordFileName(file.name);
+          } else if (kind === 'timing') {
+              setTimestampPasteContent(value);
+              setTextFileName(file.name);
+          } else {
+              setPlainTextContent(value);
+              setIsPlainTextEditing(false);
+          }
+      } catch (err) {
+          setFileError(err instanceof Error ? err.message : 'ファイルを読み取れません。');
+      } finally {
+          setFileBusy(false);
+      }
+  };
 
   const handleImageFileChange = (e: React.ChangeEvent<HTMLInputElement>) => {
       const file = e.target.files?.[0];
@@ -757,10 +701,10 @@ const UploadScreen: React.FC<UploadScreenProps> = ({ onBack, onLoad, error, onCl
       }
   };
 
-  const clearPlainTextAlternatives = () => {
-      setWordFile(null);
-      setTextFile(null);
-      setWordContent('');
+  const onInputChange = () => {
+      setFileError('');
+      setTextOnlyConfirmed(false);
+      onClearError?.();
   };
 
   const handlePlainTextPaste = (e: React.ClipboardEvent<HTMLTextAreaElement>) => {
@@ -773,14 +717,13 @@ const UploadScreen: React.FC<UploadScreenProps> = ({ onBack, onLoad, error, onCl
       const selectionEnd = textarea.selectionEnd ?? selectionStart;
       const nextValue = `${plainTextContent.slice(0, selectionStart)}${pastedText}${plainTextContent.slice(selectionEnd)}`;
       setPlainTextContent(nextValue);
-      onClearError?.();
-      clearPlainTextAlternatives();
+      onInputChange();
       setIsPlainTextEditing(false);
       window.setTimeout(() => textarea.blur(), 0);
   };
 
   const beginPlainTextEditing = (clearFirst = false) => {
-      onClearError?.();
+      onInputChange();
       if (clearFirst) setPlainTextContent('');
       setIsPlainTextEditing(true);
       window.requestAnimationFrame(() => {
@@ -793,40 +736,47 @@ const UploadScreen: React.FC<UploadScreenProps> = ({ onBack, onLoad, error, onCl
   };
 
 
+  const analysis = useMemo(() => {
+    try {
+      if (plainTextContent && timestampPasteContent) {
+        throw new Error('本文とタイムスタンプが両方入力されています。本文を保存してから、教材一覧の「＋音源」でタイムスタンプを追加してください。');
+      }
+      const plan = timestampPasteContent
+        ? prepareTimedMaterial(timestampPasteContent, wordContent)
+        : prepareMaterial(plainTextContent, wordContent);
+      return { plan, error: '' };
+    } catch (reason) {
+      return { plan: null, error: reason instanceof Error ? reason.message : '教材データを確認してください。' };
+    }
+  }, [plainTextContent, timestampPasteContent, wordContent]);
+  const plan = analysis.plan;
+  const textOnly = !!plan?.transcript.length && !plan.cards.length && !plan.questions.length
+    && !plan.shared && !timestampPasteContent;
+  const isLoadable = !fileBusy && !fileError && plan && (!textOnly || textOnlyConfirmed)
+    && Boolean(mediaFile || plan.transcript.length || plan.other || plan.cards.length);
+
   const handleLoadClick = async () => {
-    if (isImporting) return;
-    if (isTimestampPasteMode && timestampPasteContent && onLoadBoard) {
-    }
-
-    let finalTextFile = textFile;
-    let finalPlainText = plainTextContent;
-
-    if (isTimestampPasteMode && timestampPasteContent) {
-        finalPlainText = timestampPasteContent;
-        const blob = new Blob([timestampPasteContent], { type: 'application/json' });
-        finalTextFile = new File([blob], 'timestamp.json', { type: 'application/json' });
-    }
-
+    if (isImporting || !isLoadable || !plan) return;
     setIsImporting(true);
     try {
         const succeeded = await onLoad({
             name: materialName,
             mediaFile: mediaFile || undefined,
-            textFile: finalTextFile || undefined,
-            wordFile: wordFile || undefined,
-            wordContent: wordContent || undefined,
-            plainTextContent: finalPlainText || undefined,
-            thumbnail: thumbnailFile
+            plan,
+            thumbnail: thumbnailFile,
         });
-        if (!succeeded) return;
-
+        if (!succeeded) {
+            addModalRef.current?.querySelector('.memora-modal__body')?.scrollTo(0, 0);
+            return;
+        }
         setIsAddModalOpen(false);
         setMediaFile(null);
-        setTextFile(null);
-        setWordFile(null);
+        setTextFileName('');
+        setWordFileName('');
         setMaterialName('');
         setWordContent('');
         setPlainTextContent('');
+        setTextOnlyConfirmed(false);
         setIsPlainTextEditing(true);
         setIsTimestampPasteMode(false);
         setTimestampPasteContent('');
@@ -847,30 +797,6 @@ const UploadScreen: React.FC<UploadScreenProps> = ({ onBack, onLoad, error, onCl
   const handleCreateFolder = () => { if(newFolderName.trim()){ onAddFolder(newFolderName.trim()); setNewFolderName(""); setIsCreatingFolder(false); } };
 
   const rootMaterials = storedMaterials.filter(m => !m.folderId);
-  const plainTextAnalysis = useMemo(() => {
-      if (!plainTextContent.trim()) return null;
-      try {
-          const prepared = prepareReadingMaterialImport(plainTextContent);
-          return {
-              valid: true as const,
-              sentenceCount: prepared.transcript.length,
-              cardCount: prepared.cards.length,
-              adjustments: prepared.repairs.length + prepared.warnings.length,
-              message: '',
-          };
-      } catch (analysisError) {
-          return {
-              valid: false as const,
-              sentenceCount: 0,
-              cardCount: 0,
-              adjustments: 0,
-              message: analysisError instanceof Error ? analysisError.message : '教材データを確認できませんでした。',
-          };
-      }
-  }, [plainTextContent]);
-  const isLoadable = plainTextContent
-      ? plainTextAnalysis?.valid === true
-      : Boolean(mediaFile || textFile || wordFile || wordContent || timestampPasteContent);
   const latestMaterial = storedMaterials.length > 0 ? storedMaterials[0] : null;
   const isFirstRun = storedMaterials.length === 0 && storedFolders.length === 0;
 
@@ -954,7 +880,7 @@ const UploadScreen: React.FC<UploadScreenProps> = ({ onBack, onLoad, error, onCl
                     {materialsInFolder.length > 0 ? (
                          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-6">
                             {materialsInFolder.map(material => (
-                                <MaterialCard {...{material, isDeleteMode, storedFolders, onLoadFromDB, onDeleteFromDB, onUpdateMaterial, setEditingMaterialId, thumbnailInputRef, onStudy, onGame, onStartQuiz, T, onLoadBoard}} key={material.id}/>
+                                <MaterialCard {...{material, isDeleteMode, storedFolders, onLoadFromDB, onDeleteFromDB, onUpdateMaterial, setEditingMaterialId, thumbnailInputRef, onStudy, onGame, onStartQuiz, T}} key={material.id}/>
                             ))}
                          </div>
                     ) : (
@@ -970,7 +896,7 @@ const UploadScreen: React.FC<UploadScreenProps> = ({ onBack, onLoad, error, onCl
                      </div>
                     <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-6">
                         {rootMaterials.map(material => (
-                            <MaterialCard {...{material, isDeleteMode, storedFolders, onLoadFromDB, onDeleteFromDB, onUpdateMaterial, setEditingMaterialId, thumbnailInputRef, onStudy, onGame, onStartQuiz, T, onLoadBoard}} key={material.id}/>
+                            <MaterialCard {...{material, isDeleteMode, storedFolders, onLoadFromDB, onDeleteFromDB, onUpdateMaterial, setEditingMaterialId, thumbnailInputRef, onStudy, onGame, onStartQuiz, T}} key={material.id}/>
                         ))}
                     </div>
                 </div>
@@ -982,9 +908,10 @@ const UploadScreen: React.FC<UploadScreenProps> = ({ onBack, onLoad, error, onCl
             <img src="/memora-world/read-v1.webp" alt="" aria-hidden="true" draggable={false} />
             <p className="memora-empty-state__role">READ</p>
             <h2>まだ教材がありません</h2>
-            <p>好きなテーマから、自分だけの英語教材をつくれます。</p>
+            <p>「ピコと消えた星」は100語の物語。単語をタップして意味を確認し、最後の3問に挑戦しましょう。</p>
             <div className="memora-empty-state__actions">
-              <button type="button" onClick={onBack} className="memora-button memora-button--primary">教材をつくる</button>
+              <button type="button" onClick={onOpenSample} disabled={sampleDisabled} className="memora-button memora-button--primary">サンプルを読む</button>
+              <button type="button" onClick={onBack} className="memora-button memora-button--secondary">教材をつくる</button>
               <button type="button" onClick={() => setIsAddModalOpen(true)} className="memora-button memora-button--secondary">できた教材を取り込む</button>
             </div>
           </section>
@@ -1011,19 +938,23 @@ const UploadScreen: React.FC<UploadScreenProps> = ({ onBack, onLoad, error, onCl
                      {error && <div role="alert" className="bg-red-500/10 border border-red-500/30 text-red-300 p-4 rounded-xl text-sm">{error}</div>}
                     <div>
                         <label htmlFor={plainTextContent && !isPlainTextEditing ? 'add-material-data-preview' : 'add-material-data'} className={`memora-field-label ${T.textMuted}`}>1. 教材データ</label>
-                        <p className="memora-field-help">AI Studioで作った結果を貼り付けます。</p>
+                        <p className="memora-field-help">外部AIの回答を、先頭から背景知識の最後まで貼り付けてください。</p>
                         {plainTextContent && !isPlainTextEditing ? (
                             <div id="add-material-data-preview" data-testid="material-paste-preview" data-character-count={plainTextContent.length} tabIndex={0} aria-live="polite" className={`memora-import-preview ${T.button} ${T.textSecondary} border ${T.border}`}>
-                                <div className={`memora-import-preview__status ${plainTextAnalysis?.valid === false ? 'memora-import-preview__status--invalid' : ''}`}>
-                                    <strong>{plainTextAnalysis?.valid === false ? '教材データを確認してください' : '教材データを認識しました'}</strong>
-                                    <span>
-                                      {plainTextAnalysis?.valid
-                                        ? `${plainTextAnalysis.sentenceCount}文・${plainTextAnalysis.cardCount}枚`
-                                        : `${plainTextContent.length.toLocaleString('ja-JP')}文字`}
-                                    </span>
+                                <div className={`memora-import-preview__status ${!plan || textOnly ? 'memora-import-preview__status--invalid' : ''}`}>
+                                    <strong>{!plan ? '入力を確認してください' : textOnly ? '本文のみの教材です' : plan.other?.label || (plan.shared ? '共有教材' : '取込内容')}</strong>
+                                    {plan && !plan.other && <span><span>{plan.transcript.length}文・{plan.cards.length}枚</span>・{plan.questions.length}問</span>}
                                 </div>
-                                {plainTextAnalysis?.valid === false && <p role="alert" className="memora-import-preview__error">{plainTextAnalysis.message}</p>}
-                                {plainTextAnalysis?.valid && plainTextAnalysis.adjustments > 0 && <p className="memora-import-preview__notice">小さな表記ゆれを {plainTextAnalysis.adjustments} 件、自動で補正して取り込みます。</p>}
+                                {plan?.shared && <p>{plan.suggestedName}</p>}
+                                {analysis.error && <p role="alert" className="memora-import-preview__error">{analysis.error}</p>}
+                                {plan?.repairs.map(line => <p key={line} className="memora-import-preview__notice">{line}</p>)}
+                                {plan?.warnings.map(line => <p key={line} className="readon-warning">{line}</p>)}
+                                {textOnly && (
+                                  <label className="readon-confirm">
+                                    <input type="checkbox" checked={textOnlyConfirmed} onChange={event => setTextOnlyConfirmed(event.target.checked)} />
+                                    単語と確認問題なしで本文だけ保存する
+                                  </label>
+                                )}
                                 <pre>{plainTextContent}</pre>
                                 <div className="memora-import-preview__actions">
                                     <button type="button" onClick={() => beginPlainTextEditing(false)}>内容を編集</button>
@@ -1032,10 +963,26 @@ const UploadScreen: React.FC<UploadScreenProps> = ({ onBack, onLoad, error, onCl
                             </div>
                         ) : (
                             <div>
-                                <textarea id="add-material-data" ref={plainTextInputRef} value={plainTextContent} onPaste={handlePlainTextPaste} onBlur={() => { if (plainTextContent.trim()) setIsPlainTextEditing(false); }} onChange={(e) => { setPlainTextContent(e.target.value); onClearError?.(); if (e.target.value) clearPlainTextAlternatives(); }} placeholder="AI Studioで作った教材データをここに貼り付けてください" rows={6} className={`memora-import-textarea w-full p-3 text-sm ${T.button} ${T.textSecondary} rounded-xl border ${T.border} focus:outline-none focus:ring-2 ${T.ring} font-mono resize-none`}/>
-                                {plainTextContent && <button type="button" onMouseDown={(e) => e.preventDefault()} onClick={() => setIsPlainTextEditing(false)} className="memora-import-edit-done">編集を完了</button>}
+                                <textarea id="add-material-data" ref={plainTextInputRef} value={plainTextContent} onPaste={handlePlainTextPaste}
+                                  onBlur={() => { if (plainTextContent) setIsPlainTextEditing(false); }}
+                                  onChange={e => { setPlainTextContent(e.target.value); onInputChange(); }}
+                                  placeholder="ここにAIの回答を貼り付け" rows={6}
+                                  className={`memora-import-textarea w-full p-3 ${T.button} ${T.textSecondary} rounded-xl border ${T.border} focus:outline-none focus:ring-2 ${T.ring} font-mono resize-none`} />
+                                {plainTextContent && <button type="button" onMouseDown={e => e.preventDefault()} onClick={() => setIsPlainTextEditing(false)} className="memora-import-edit-done">編集を完了</button>}
+                                {plainTextContent && analysis.error && <p className="memora-import-preview__error" role="alert">{analysis.error}</p>}
                             </div>
                         )}
+                        {!plainTextContent && <label className="readon-file-link">
+                          共有教材・テキストを選ぶ
+                          <input type="file" aria-label="教材ファイル" accept=".json,.txt,text/plain,application/json" onChange={event => handleDataFile(event, 'material')} />
+                        </label>}
+                        {fileError && <p role="alert" className="memora-import-preview__error">{fileError}</p>}
+                        <details className="readon-format-help">
+                          <summary>貼り付け方と区切り線の例</summary>
+                          <p>作成用の指示をAIに送信してから、回答だけをコピーします。区切り線は半角ハイフン10個を1行に並べます。</p>
+                          <pre>{`英文・訳・解説\n----------\n{"cards":[…],"questions":[…]}\n----------\n背景知識`}</pre>
+                          <p>前の形式の単語配列も使えます。回答が途中で切れたら、AIに「省略せず、短めの教材で最初から出力して」と頼んでください。</p>
+                        </details>
                     </div>
 
                     <div>
@@ -1058,17 +1005,17 @@ const UploadScreen: React.FC<UploadScreenProps> = ({ onBack, onLoad, error, onCl
                               <label className={`memora-field-label ${T.textMuted}`}>3. タイムスタンプ <small>（任意）</small></label>
                               {isTimestampPasteMode ? (
                                   <div className={`memora-file-picker relative flex flex-col p-0 rounded-xl border-2 ${T.border} overflow-hidden`}>
-                                      <textarea aria-label="タイムスタンプのデータ" autoFocus value={timestampPasteContent} onChange={(e) => setTimestampPasteContent(e.target.value)} placeholder="タイムスタンプのデータを貼り付け" className={`w-full h-full p-3 text-xs ${T.button} ${T.textSecondary} resize-none focus:outline-none`} style={{ minHeight: '120px' }}/>
-                                      <button type="button" aria-label="タイムスタンプの貼り付けをやめる" onClick={() => { setIsTimestampPasteMode(false); setTimestampPasteContent(''); }} className={`absolute top-2 right-2 p-1 rounded-full bg-black/50 text-white hover:bg-red-500`}><XMarkIcon className="w-4 h-4"/></button>
+                                      <textarea aria-label="タイムスタンプのデータ" autoFocus value={timestampPasteContent} onChange={e => { setTimestampPasteContent(e.target.value); onInputChange(); }} placeholder="タイムスタンプのデータを貼り付け" className={`w-full h-full p-3 text-xs ${T.button} ${T.textSecondary} resize-none focus:outline-none`} style={{ minHeight: '120px' }}/>
+                                      <button type="button" aria-label="タイムスタンプの貼り付けをやめる" onClick={() => { setIsTimestampPasteMode(false); setTimestampPasteContent(''); setTextFileName(''); onInputChange(); }} className={`absolute top-2 right-2 p-1 rounded-full bg-black/50 text-white hover:bg-red-500`}><XMarkIcon className="w-4 h-4"/></button>
                                   </div>
                               ) : (
                                   <div className={`memora-file-picker group relative flex w-full flex-col items-center justify-center p-6 rounded-xl border-2 border-dashed ${T.border} hover:border-sky-500 hover:bg-sky-500/10 transition-all`}>
                                       <button type="button" onClick={() => textInputRef.current?.click()} className="flex w-full flex-col items-center justify-center">
                                       <span className={`font-semibold ${T.textPrimary}`}>タイムスタンプを選ぶ</span>
-                                      <span className={`text-xs ${T.textMuted} mt-1 text-center max-w-full truncate px-2`}>{textFile?.name || 'ファイル未選択'}</span>
+                                      <span className={`text-xs ${T.textMuted} mt-1 text-center max-w-full truncate px-2`}>{textFileName || 'ファイル未選択'}</span>
                                       </button>
-                                      <input type="file" ref={textInputRef} accept=".txt,.json,text/plain,application/json" onChange={handleTextFileChange} className="hidden"/>
-                                      <button type="button" onClick={() => { setIsTimestampPasteMode(true); setTextFile(null); }} className="mt-2 text-xs text-sky-400 hover:underline z-10">データを直接貼り付ける</button>
+                                      <input type="file" ref={textInputRef} accept=".txt,.json,text/plain,application/json" onChange={e => handleDataFile(e, 'timing')} className="hidden"/>
+                                      <button type="button" onClick={() => { setIsTimestampPasteMode(true); setTextFileName(''); onInputChange(); }} className="mt-2 text-xs text-sky-400 hover:underline z-10">データを直接貼り付ける</button>
                                   </div>
                               )}
                             </div>
@@ -1079,12 +1026,22 @@ const UploadScreen: React.FC<UploadScreenProps> = ({ onBack, onLoad, error, onCl
                         <label className={`memora-field-label ${T.textMuted}`}>4. 単語カード <small>（任意・JSON形式）</small></label>
                         <div className="flex gap-2 mb-2">
                             <button type="button" onClick={() => wordInputRef.current?.click()} className={`px-4 py-2 ${T.button} rounded-lg text-xs font-bold`}>ファイル選択</button>
-                            <span className={`flex items-center text-xs ${T.textMuted}`}>{wordFile?.name}</span>
-                            <input type="file" ref={wordInputRef} accept=".json,.txt,text/plain,application/json" onChange={handleWordFileChange} className="hidden"/>
+                            <span className={`flex items-center text-xs ${T.textMuted}`}>{wordFileName}</span>
+                            <input type="file" ref={wordInputRef} accept=".json,.txt,text/plain,application/json" onChange={e => handleDataFile(e, 'words')} className="hidden"/>
                         </div>
-                            <textarea aria-label="単語カードのデータ" value={wordContent} onChange={(e) => { setWordContent(e.target.value); if (e.target.value) { setWordFile(null); setPlainTextContent(''); setIsPlainTextEditing(true); } }} placeholder="単語カードのデータを直接貼り付けることもできます" rows={3} className={`w-full p-3 text-sm ${T.button} ${T.textSecondary} rounded-xl border ${T.border} focus:outline-none focus:ring-2 ${T.ring} font-mono`}/>
+                            <textarea aria-label="単語カードのデータ" value={wordContent} onChange={e => { setWordContent(e.target.value); setWordFileName(''); onInputChange(); }} placeholder="単語カードのデータを直接貼り付けることもできます" rows={3} className={`w-full p-3 text-sm ${T.button} ${T.textSecondary} rounded-xl border ${T.border} focus:outline-none focus:ring-2 ${T.ring} font-mono`}/>
                     </div>
 
+                    {(wordContent || timestampPasteContent) && (
+                      <div role="status" className="readon-file-summary">
+                        {!plainTextContent && analysis.error && <p role="alert" className="memora-import-preview__error">{analysis.error}</p>}
+                        {plan && <p>本文{plan.transcript.length}文・単語{plan.cards.length}枚・確認問題{plan.questions.length}問</p>}
+                        {!plainTextContent && plan?.warnings.map(line => <p key={line} className="readon-warning">{line}</p>)}
+                        {!plainTextContent && plan?.repairs.map(line => <p key={line}>{line}</p>)}
+                        {wordContent && <button type="button" onClick={() => { setWordContent(''); setWordFileName(''); onInputChange(); }}>単語データを外す</button>}
+                        {timestampPasteContent && <button type="button" onClick={() => { setTimestampPasteContent(''); setTextFileName(''); onInputChange(); }}>タイムスタンプを外す</button>}
+                      </div>
+                    )}
                     <div onPaste={handleImagePaste}>
                         <label className={`memora-field-label ${T.textMuted}`}>5. 表紙画像 <small>（任意）</small></label>
                         <div className={`w-full border-2 border-dashed ${T.border} rounded-xl p-6 flex flex-col items-center justify-center transition-colors hover:bg-white/5 relative`}>
@@ -1106,6 +1063,7 @@ const UploadScreen: React.FC<UploadScreenProps> = ({ onBack, onLoad, error, onCl
 
                 </div>
                 <div className={`memora-modal__footer p-6 border-t ${T.border} bg-black/10`}>
+                    <p className="readon-save-note">このブラウザに保存します。共有や送信は行いません。</p>
                     <button type="button" onClick={handleLoadClick} disabled={isImporting || !isLoadable} className="memora-button memora-button--primary w-full py-4 disabled:opacity-50 disabled:cursor-not-allowed rounded-xl font-bold text-lg transition-all active:scale-[0.99] shadow-lg">{isImporting ? '取り込み中…' : '教材として取り込む'}</button>
                 </div>
             </div>

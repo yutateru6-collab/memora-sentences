@@ -75,6 +75,7 @@ export const CardListScreen: React.FC<CardListScreenProps> = ({ cards, deckName,
             >
               <span className="memora-card-tile__face">{faceLabels[faceIndex] || `面${faceIndex + 1}`}</span>
               <strong>{content}</strong>
+              {faceIndex === 0 && card.lemma && card.lemma !== card.front && <span>原形 {card.lemma}</span>}
               {faces.length > 1 && (
                 <span className="memora-card-tile__dots" aria-hidden="true">
                   {faces.map((_, dotIndex) => <i key={dotIndex} className={dotIndex === faceIndex ? 'is-active' : ''} />)}

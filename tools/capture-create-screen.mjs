@@ -33,10 +33,6 @@ const targets = [
 const results = [];
 const errorText = error => error instanceof Error ? `${error.name}: ${error.message}` : String(error);
 
-async function visibleText(page, text) {
-  return page.getByText(text, { exact: true }).isVisible().catch(() => false);
-}
-
 async function documentState(page) {
   return page.evaluate(() => ({
     scrollWidth: document.documentElement.scrollWidth,
@@ -70,47 +66,44 @@ for (const target of targets) {
 
   try {
     await page.goto(baseUrl, { waitUntil: 'domcontentloaded', timeout: 60_000 });
-    await page.getByRole('heading', { name: 'Library', exact: true }).waitFor({ state: 'visible', timeout: 30_000 });
-    result.actions.push('open-library');
-
-    const createButton = page.getByRole('button', { name: /長文をつくる/ }).first();
-    await createButton.waitFor({ state: 'visible', timeout: 10_000 });
-    await createButton.click();
-    result.actions.push('open-prompt-library');
-
-    await page.getByRole('heading', { name: '教材をつくる', exact: true }).first().waitFor({ state: 'visible', timeout: 10_000 });
-
-    const longReading = page.getByRole('button').filter({ hasText: '好きな内容の長文' }).first();
-    await longReading.waitFor({ state: 'visible', timeout: 10_000 });
-    await longReading.click();
-    result.actions.push('open-long-reading');
-
-    await page.getByPlaceholder('日本のラーメン文化').fill('星と恐竜の学習法');
-    const keyword = page.getByPlaceholder(/例文に含めたい個人的な情報/).first();
-    if (await keyword.count()) await keyword.fill('星空、恐竜、英語学習');
+    const home = page.getByTestId('create-home');
+    await home.waitFor({ state: 'visible', timeout: 30_000 });
+    await page.locator('.readon-sample:enabled').waitFor();
+    result.actions.push('open-create-home');
+    await page.getByTestId('create-topic').fill('星と恐竜の学習法');
+    await page.getByTestId('create-keyword').fill('星空、恐竜、英語学習');
     result.actions.push('fill-theme-and-keyword');
 
-    const roleLabel = page.locator('label').filter({ hasText: '役割' }).last();
-    const roleSelect = roleLabel.locator('..').locator('select');
-    if (await roleSelect.count()) await roleSelect.selectOption({ label: '高校教師' }).catch(() => {});
+    await page.getByTestId('create-role').selectOption('高校教師');
+    await page.getByTestId('create-trait').selectOption('完全なるポジティブ');
+    await page.getByTestId('create-length').selectOption('200');
+    await page.getByTestId('create-level').selectOption('CEFR B1');
+    result.actions.push('change-persona-length-and-level');
+    await page.getByTestId('create-level').blur();
+    await page.evaluate(async () => {
+      await document.fonts.ready;
+      await Promise.all([...document.querySelectorAll('.create-home img')].map(img => img.decode()));
+      window.scrollTo({ top: 0, behavior: 'instant' });
+    });
 
-    const traitLabel = page.locator('label').filter({ hasText: '特徴' }).last();
-    const traitSelect = traitLabel.locator('..').locator('select');
-    if (await traitSelect.count()) await traitSelect.selectOption({ label: '完全なるポジティブ' }).catch(() => {});
-    result.actions.push('change-persona');
-
-    await page.waitForTimeout(400);
-
-    const customCard = page.locator('main').filter({ has: page.locator('img[src*="06_紫_ノートを書くステゴサウルス.png"]') }).locator('.space-y-4.my-4').first();
+    const summary = await home.locator('.create-home__persona-copy').innerText();
+    const targetLine = await home.locator('.readon-target').innerText();
     result.checks = {
-      depthHidden: !(await customCard.getByText('深さ', { exact: true }).isVisible().catch(() => false)),
-      paragraphHidden: !(await customCard.getByText('段落', { exact: true }).isVisible().catch(() => false)),
-      nameHidden: !(await customCard.getByText('名前', { exact: true }).isVisible().catch(() => false)),
-      explanationRatioHidden: !(await customCard.getByText(/解説の割合/).isVisible().catch(() => false)),
-      roleVisible: await visibleText(page, '役割'),
-      traitVisible: await visibleText(page, '特徴'),
-      heroDinoLoaded: await page.locator('img[src*="06_紫_ノートを書くステゴサウルス.png"]').first().evaluate(img => img.complete && img.naturalWidth > 0),
-      starThemeLoaded: await page.evaluate(() => [...document.styleSheets].some(sheet => (sheet.href || '').includes('star-dino.css'))),
+      roleVisible: summary.includes('高校教師') && await page.getByTestId('create-role').isVisible(),
+      traitVisible: summary.includes('完全なるポジティブ') && await page.getByTestId('create-trait').isVisible(),
+      noExtraFields: (await home.locator('input').count()) === 2,
+      heroDinoLoaded: await home.locator('.create-home__hero-art').evaluate(img => img.complete && img.naturalWidth > 0),
+      starThemeLoaded: await home.evaluate(node => getComputedStyle(node).backgroundImage.includes('gradient')),
+      shortcuts: await home.getByRole('button',{name:'教材一覧',exact:true}).isVisible()
+        && await home.getByRole('button',{name:/今日の復習/}).isVisible()
+        && await home.getByRole('button',{name:/サンプルを読む/}).isVisible(),
+      lengthTargets: ['200語','約10枚','3問'].every(part => targetLine.includes(part)),
+      touchTargets: await home.locator('.readon-shortcuts button, .create-home__action').evaluateAll(
+        buttons => buttons.length === 6 && buttons.every(button => button.getBoundingClientRect().height >= 44)
+      ),
+      mobileFont: !target.context.isMobile || await home.locator('select, input').evaluateAll(
+        fields => fields.every(field => parseFloat(getComputedStyle(field).fontSize) >= 16)
+      ),
     };
 
     const state = await documentState(page);

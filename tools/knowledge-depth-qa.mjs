@@ -18,7 +18,7 @@ const depthCases = [
   {
     value: 'advanced',
     label: 'かなり詳しい｜細部まで',
-    uiLabel: 'かなり詳しい',
+    uiLabel: '詳しい',
     marker: '読者は一般向けの概要や定番の説明をかなり知っている想定にする。',
   },
   {

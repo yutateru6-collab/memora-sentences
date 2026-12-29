@@ -1,7 +1,10 @@
 
 import React, { useState, useCallback } from 'react';
 import { Theme } from '../App';
-import { TranscriptEntry, QuizQuestion } from '../types';
+import type { TranscriptEntry } from '../types';
+import { parseQuizContent } from '../lib/quiz';
+import { copyInstructions, EXTERNAL_AI_OPTIONS } from '../lib/externalAi';
+export { parseQuizContent } from '../lib/quiz';
 
 interface QuizCreationModalProps {
     T: Theme;
@@ -14,51 +17,25 @@ interface QuizCreationModalProps {
 
 type QuizType = 'grammar' | 'content';
 
-const stripQuizCodeFences = (content: string) => content
-    .trim()
-    .replace(/^```(?:json|text)?\s*/i, '')
-    .replace(/\s*```$/, '')
-    .trim();
-
-export const parseQuizContent = (content: string): QuizQuestion[] => {
-    const cleaned = stripQuizCodeFences(content);
-    let parsed: unknown;
-
-    try {
-        parsed = JSON.parse(cleaned);
-    } catch (e) {
-        throw new Error('無効なJSON形式です。AI StudioのJSONコードブロック全体をそのまま貼り付けても保存できます。');
-    }
-
-    if (!Array.isArray(parsed) || parsed.length === 0) {
-        throw new Error('JSONが配列形式ではありません、または問題が空です。');
-    }
-
-    parsed.forEach((item, index) => {
-        const question = item as Partial<QuizQuestion>;
-        if (typeof question.question !== 'string' || !question.question.trim()) {
-            throw new Error(`問題${index + 1}の question が正しくありません。`);
-        }
-        if (!Array.isArray(question.choices) || question.choices.length !== 4 || question.choices.some(choice => typeof choice !== 'string' || !choice.trim())) {
-            throw new Error(`問題${index + 1}の choices は4つの文字列にしてください。`);
-        }
-        if (!Number.isInteger(question.correctAnswerIndex) || question.correctAnswerIndex! < 0 || question.correctAnswerIndex! > 3) {
-            throw new Error(`問題${index + 1}の correctAnswerIndex は0〜3の整数にしてください。`);
-        }
-    });
-
-    return parsed as QuizQuestion[];
-};
-
 const QuizCreationModal: React.FC<QuizCreationModalProps> = ({ T, transcript, personaProfile, onClose, onSave, isAdding = false }) => {
     const [quizContent, setQuizContent] = useState('');
     const [isCopied, setIsCopied] = useState(false);
     const [error, setError] = useState('');
     const [isSaving, setIsSaving] = useState(false);
-    const [quizType, setQuizType] = useState<QuizType>('grammar');
+    const [quizType, setQuizType] = useState<QuizType>('content');
+    const [manualPrompt, setManualPrompt] = useState('');
+    const preview = React.useMemo(() => {
+        if (!quizContent.trim()) return { error: '', questions: [] };
+        try { return { error: '', questions: parseQuizContent(quizContent) }; }
+        catch (e) {
+            return { error: e instanceof Error ? e.message : '問題の形式を確認してください。', questions: [] };
+        }
+    }, [quizContent]);
 
     const generateQuizPrompt = useCallback(() => {
-        const fullTranscriptText = transcript.map(t => t.english).join('\n');
+        const fullTranscriptText = transcript.map((t, i) =>
+            i && t.paragraph !== transcript[i - 1].paragraph ? `\n${t.english}` : t.english
+        ).join('\n');
         const personaText = personaProfile || 'プロの英語講師として、フレンドリーかつ丁寧に';
 
         const grammarInstructions = `
@@ -95,7 +72,7 @@ ${quizType === 'grammar' ? grammarInstructions : contentInstructions}
    - **重要: 解説文や問題文の中に、強調のためのアスタリスク（**）やMarkdown記法は絶対に使用しないでください。強調したい場合は「」や【】などの記号を使用してください。
 
 3. **出力形式**:
-   - **必ず、以下のJSON形式のコードブロックでだしてください。
+   - 回答には以下の形式のJSON配列だけを出力してください。各問題には異なる選択肢を4つ用意し、本文から正解を1つに絞れるようにしてください。
    - 全体を単一のJSON配列 \`[]\` としてください。
    - 配列の各要素は、以下のキーを持つオブジェクト \`{}\` としてください。
      - \`question\`: 問題文 (string) ※英語で記述
@@ -125,41 +102,42 @@ ${quizType === 'grammar' ? grammarInstructions : contentInstructions}
 以上の全ての条件を完璧に満たした、最高品質のクイズを生成してください。`;
     }, [transcript, personaProfile, quizType]);
     
-    const handleCopy = () => {
-        navigator.clipboard.writeText(generateQuizPrompt());
+    const handleCopy = async () => {
+        setIsCopied(false);
+        setManualPrompt('');
+        const text = generateQuizPrompt();
+        if (!await copyInstructions(text)) {
+            setManualPrompt(text);
+            return;
+        }
         setIsCopied(true);
         setTimeout(() => setIsCopied(false), 2000);
     };
 
     const handleSaveClick = async () => {
         setError('');
-        if (!quizContent.trim()) {
-            setError('クイズデータを貼り付けてください。');
-            return;
-        }
+        if (!preview.questions.length || isSaving) return;
         try {
-            const parsed = parseQuizContent(quizContent);
-            const normalizedQuizContent = JSON.stringify(parsed, null, 2);
+            const normalizedQuizContent = JSON.stringify(preview.questions, null, 2);
             const file = new File([normalizedQuizContent], 'quiz.json', { type: 'application/json' });
             setIsSaving(true);
             await onSave(file);
         } catch (e) {
-            console.error(e);
-            setError(e instanceof Error ? e.message : 'クイズデータの解析に失敗しました。');
+            setError(e instanceof Error ? e.message : '確認問題を保存できませんでした。');
             setIsSaving(false);
         }
     };
 
     return (
-        <div className="fixed inset-0 bg-black/70 z-50 flex items-center justify-center p-4" onClick={onClose}>
-            <div className={`${T.containerBg} p-6 rounded-lg shadow-xl max-w-2xl w-full border ${T.border} animate-fade-in`} onClick={(e) => e.stopPropagation()}>
-                <h3 className={`text-xl font-bold ${T.textPrimary} mb-4`}>{isAdding ? 'クイズを追加' : 'クイズを作成'}</h3>
+        <div role="dialog" aria-modal="true" aria-labelledby="add-quiz-heading" className="readon-add-quiz fixed inset-0 bg-black/70 z-50 flex items-center justify-center p-3" onClick={onClose}>
+            <div className={`${T.containerBg} p-4 sm:p-6 rounded-xl shadow-xl max-w-2xl max-h-[92dvh] overflow-y-auto w-full border ${T.border} animate-fade-in`} onClick={(e) => e.stopPropagation()}>
+                <h3 id="add-quiz-heading" className={`text-xl font-bold ${T.textPrimary} mb-4`}>{isAdding ? '確認問題を追加' : '確認問題を作る'}</h3>
                 
                 <div className="space-y-4">
                     {/* Quiz Type Selection Tabs */}
                     <div className="flex gap-2 border-b border-white/10 pb-4">
                         <button
-                            onClick={() => setQuizType('grammar')}
+                            aria-pressed={quizType === 'grammar'} onClick={() => { setQuizType('grammar'); setManualPrompt(''); setIsCopied(false); }}
                             className={`flex-1 py-2 text-sm font-bold rounded-md transition-colors ${
                                 quizType === 'grammar' 
                                     ? `${T.accentBg} text-white shadow-md` 
@@ -169,7 +147,7 @@ ${quizType === 'grammar' ? grammarInstructions : contentInstructions}
                             文法・語法
                         </button>
                         <button
-                            onClick={() => setQuizType('content')}
+                            aria-pressed={quizType === 'content'} onClick={() => { setQuizType('content'); setManualPrompt(''); setIsCopied(false); }}
                             className={`flex-1 py-2 text-sm font-bold rounded-md transition-colors ${
                                 quizType === 'content' 
                                     ? `${T.accentBg} text-white shadow-md` 
@@ -180,37 +158,41 @@ ${quizType === 'grammar' ? grammarInstructions : contentInstructions}
                         </button>
                     </div>
 
+                    <div className="text-base">
+                        <p className="mb-2">① 本文入りの指示をコピーします。</p>
+                        <button onClick={handleCopy} className={`w-full px-3 py-2 ${T.button} rounded-lg font-semibold`}>
+                            {isCopied ? 'コピーしました' : '確認問題の指示をコピー'}
+                        </button>
+                        {manualPrompt && <div className="readon-manual-copy">
+                            <p role="alert">下の指示文を全選択してコピーしてください。</p>
+                            <textarea aria-label="確認問題の指示文" readOnly value={manualPrompt} onFocus={e => e.target.select()}/>
+                        </div>}
+                    </div>
                     <div>
-                        <p className={`${T.textSecondary} text-sm mb-2`}>
-                            1. プロンプトをコピーし、AI Studioで<span className="font-bold text-sky-400">{quizType === 'grammar' ? '文法クイズ' : '内容理解クイズ'}</span>を生成します。
-                        </p>
-                        <div className="flex items-center gap-2">
-                            <button onClick={handleCopy} className={`w-full px-4 py-2 ${T.button} rounded-md font-semibold transition-colors`}>
-                                {isCopied ? 'コピーしました！' : 'プロンプトをコピー'}
-                            </button>
-                            <a href="https://aistudio.google.com/app/u/0/prompts/new_chat?model=gemini-3-pro-preview" target="_blank" rel="noopener noreferrer" className={`w-full px-4 py-2 ${T.accentBg} ${T.accentBgHover} text-white text-center rounded-md font-semibold transition-colors`}>
-                                AI Studioで作成
-                            </a>
+                        <p>② 外部AIに指示を貼り付けて送信します。</p>
+                        <div className="flex flex-wrap gap-2 mt-2">
+                            {EXTERNAL_AI_OPTIONS.map(option =>
+                                <a key={option.id} href={option.url} target="_blank" rel="noopener noreferrer"
+                                    className={`flex-1 text-center px-2 py-3 text-sm font-bold rounded-lg ${T.button}`}>{option.label} ↗</a>
+                            )}
                         </div>
                     </div>
                     <div>
-                        <p className={`${T.textSecondary} text-sm mb-2`}>2. AI Studioから得られたJSONデータを以下に貼り付けてください。</p>
-                        <textarea
-                            value={quizContent}
-                            onChange={(e) => setQuizContent(e.target.value)}
-                            placeholder="ここにJSONデータを貼り付け..."
-                            rows={8}
-                            className={`w-full p-2 text-sm ${T.button} ${T.textSecondary} rounded-md border ${T.border} focus:outline-none focus:ring-2 ${T.ring} font-mono`}
+                        <label htmlFor="quiz-paste" className="block mb-2">③ 回答の配列を [ から ] まで貼り付けます。</label>
+                        <textarea id="quiz-paste" value={quizContent}
+                            onChange={e => { setQuizContent(e.target.value); setError(''); }}
+                            placeholder="確認問題のJSONを貼り付け" rows={4}
+                            className={`w-full p-3 text-base ${T.button} ${T.textSecondary} rounded-lg border ${T.border}`}
                         />
+                        {preview.questions.length > 0 && <p role="status" className="text-emerald-200">{preview.questions.length}問を取り込めます。</p>}
+                        {(preview.error || error) && <p role="alert" className="text-rose-200 text-base">{preview.error || error}</p>}
                     </div>
-                     {error && <p className="text-red-400 text-sm">{error}</p>}
                 </div>
-                <div className="mt-6 flex justify-end gap-4">
-                    <button onClick={onClose} className={`px-4 py-2 ${T.button} rounded-md font-semibold transition-colors`}>
-                        キャンセル
-                    </button>
-                    <button onClick={handleSaveClick} disabled={isSaving} className={`px-4 py-2 ${T.buttonStrong} rounded-md font-semibold transition-colors disabled:opacity-50`}>
-                        {isSaving ? '保存中...' : (isAdding ? '追加して保存' : '保存してクイズを開始')}
+                <div className="mt-4 flex gap-3 justify-end">
+                    <button onClick={onClose} className={`px-3 py-2 ${T.button} rounded-lg font-semibold`}>キャンセル</button>
+                    <button onClick={handleSaveClick} disabled={isSaving || !preview.questions.length}
+                        className={`px-4 py-2 ${T.accentBg} rounded-lg font-bold text-white disabled:opacity-50`}>
+                        {isSaving ? '保存中…' : (isAdding ? '追加して保存' : '保存して解く')}
                     </button>
                 </div>
             </div>

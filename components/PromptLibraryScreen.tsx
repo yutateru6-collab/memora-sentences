@@ -1,3 +1,4 @@
+import { questionInstructions, readingJsonExample, readingTargets, READING_LEVELS, READING_LENGTHS } from '../lib/readingPrompt';
 
 import React, { useState, useCallback } from 'react';
 import { Theme } from '../App';
@@ -1154,21 +1155,6 @@ const CustomPromptCard: React.FC<{ T: Theme; onNavigateToPasteJSON?: (personas: 
         { id: 1, name: '', role: 'ギャル', trait: '口がものすごく悪い' }
     ]);
 
-    const levelOptions = {
-        '日本の「英検1級」レベル': '英検1級',
-        '日本の「英検準1級」レベル': '英検準1級',
-        '日本の「英検2級」レベル': '英検2級',
-        '日本の「英検準2級」レベル': '英検準2級',
-        '日本の「英検3級」レベル': '英検3級',
-        '日本の「大学入学共通テスト英語」で高得点を狙えるレベル': '共通テスト',
-    };
-
-    const lengthOptions = {
-        '200': '短め (約200語)',
-        '400': '普通 (約400語)',
-        '600': '長め (約600語)',
-    };
-    
     const personaOptions = OFFICIAL_PERSONA_OPTIONS;
     
     const personaTraitOptions = [
@@ -1275,6 +1261,7 @@ Markdownのコードフェンス（\`\`\`markdown、\`\`\`text、\`\`\`json等�
 【解説担当】
 ${examplePersonaProfile}
 
+【段落】
 [英語の原文一文]
 [その日本語訳一文]
 ${outputFormatExample}
@@ -1286,14 +1273,7 @@ ${outputFormatExample}
 （同じセットを全文の文数だけ繰り返す）
 
 ----------
-[
-  {
-    "front": "ramen",
-    "back": "ラーメン、中華麺",
-    "pronunciation": "[ラ]ーメン",
-    "memo": "【語源・雑学】語源・関連語・雑学をここに記述。\\n【覚え方】覚えやすい語呂やイメージをここに記述。\\n【例文】英単語を使った面白い英語例文をここに記述。"
-  }
-]
+${readingJsonExample}
 ----------
 [背景知識を日本語で約400文字]
 
@@ -1307,8 +1287,9 @@ ${outputFormatExample}
 ・「命名した」「名前:」など、人物名そのものではない余計な接頭辞を人物名に付けないでください。
 
 【最重要：単語JSONのルール】
-・単語リスト部分だけを、有効なJSON配列として30語出力してください。長文全体をJSONにしないでください。
-・各要素で使用できるキーは "front", "back", "pronunciation", "memo" の4つだけです。
+・2つの区切り行「----------」の間は cards と questions を持つJSONオブジェクトだけにしてください。
+・cards には約${readingTargets(length).cards}枚を目安に本文の重要語を重複なく選んでください。
+・カードのキーは "front", "lemma", "back", "pronunciation", "memo" の5つです。lemmaには本文の表記frontに対応する辞書の原形を入れてください。
 ・front: 英単語のみ。絵文字、発音、品詞記号などを混ぜないでください。
 ・back: 日本語の主な意味を2〜3個。
 ・pronunciation: 一般的なカタカナ発音。最も強く読む部分を半角の[ ]で囲んでください（例: ネ[ゴ]シエイト）。
@@ -1319,8 +1300,10 @@ ${outputFormatExample}
 ${mnemonicRules}
 ・【例文】では対象単語を必ず使い、ユニークで少し笑える自然な英語例文を作ってください。ユーザー情報「${exampleKeyword || '指定なし'}」がある場合は、3回に1回程度の自然な頻度でパーソナライズしてください。
 
+${questionInstructions(length)}
+
 【背景知識】
-単語JSONの後に「----------」だけの行を1行置き、この英語長文の内容に関する背景知識・関連情報・うんちく・雑学を日本語で約400文字記述してください。Markdownの強調記法は使わずプレーンテキストにしてください。
+単語と確認問題のJSONの後に「----------」だけの行を1行置き、この英語長文の内容に関する背景知識・関連情報・うんちく・雑学を日本語で約400文字記述してください。Markdownの強調記法は使わずプレーンテキストにしてください。
 
 絶対的制約条件
 読者層と前提
@@ -1329,7 +1312,7 @@ ${mnemonicRules}
 内容と分析の方向性
 内容の深さ: ${depthDescriptions[depth]}
 構成と文章量
-段落数: ${paragraphs}段落
+段落数: ${paragraphs}段落。各段落の先頭に「【段落】」だけの行を置きます。
 文章の長さ: 約${length}語
 言語と表現
 言語: 英語。
@@ -1393,13 +1376,15 @@ ${levelInstruction}
                     <div className="lg:col-span-2">
                         <label className={`block text-sm font-medium ${T.textSecondary} mb-1`}>英語レベル</label>
                         <select value={level} onChange={(e) => setLevel(e.target.value)} className={`w-full p-2 ${T.button} ${T.textSecondary} rounded-md border ${T.border} focus:outline-none focus:ring-2 ${T.ring}`}>
-                            {Object.entries(levelOptions).map(([value, name]) => (<option key={value} value={value}>{name}</option>))}
+                            {Object.entries(READING_LEVELS).map(([value, name]) => (
+                                <option key={value} value={value}>{value.startsWith('日本の「英検') ? `英検${name}` : value.startsWith('CEFR') ? value : '共通テスト'}</option>
+                            ))}
                         </select>
                     </div>
                      <div className="lg:col-span-2">
                         <label className={`block text-sm font-medium ${T.textSecondary} mb-1`}>文量</label>
-                        <select value={length} onChange={(e) => setLength(e.target.value)} className={`w-full p-2 ${T.button} ${T.textSecondary} rounded-md border ${T.border} focus:outline-none focus:ring-2 ${T.ring}`}>
-                           {Object.entries(lengthOptions).map(([value, name]) => (<option key={value} value={value}>{name}</option>))}
+                        <select value={length} onChange={(e) => { setLength(e.target.value); setParagraphs(readingTargets(e.target.value).paragraphs); }} className={`w-full p-2 ${T.button} ${T.textSecondary} rounded-md border ${T.border} focus:outline-none focus:ring-2 ${T.ring}`}>
+                           {Object.entries(READING_LENGTHS).map(([value, name]) => (<option key={value} value={value}>約{name}</option>))}
                         </select>
                     </div>
                     <div className="lg:col-span-2">

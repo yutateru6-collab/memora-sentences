@@ -1,22 +1,80 @@
-<div align="center">
-<img width="1200" height="475" alt="GHBanner" src="https://ai.google.dev/static/site-assets/images/share-ais-513315318.png" />
-</div>
+# READON（memora-sentences・長文版）
 
-# Run and deploy your AI Studio app
+好きなテーマの英文を、対訳・解説・単語カード・確認問題と一緒に読むためのアプリです。教材と学習記録はブラウザの IndexedDB に保存します。初回はホームの「サンプルを読む」から、外部サービスを使わずに一通り試せます。
 
-This contains everything you need to run your app locally.
+## ローカルで起動する
 
-View your app in AI Studio: https://ai.studio/apps/df3de337-49b6-453c-af1d-0a43710ee27b
+Node.js 22.18 以降の 22 系または 24 系と npm を使います。
 
-## Run Locally
+```sh
+npm ci
+npm run build
+npx vite preview --host 127.0.0.1 --port 3000 --strictPort
+```
 
-**Prerequisites:**  Node.js
+ブラウザで [http://127.0.0.1:3000/](http://127.0.0.1:3000/) を開きます。編集しながら確認する場合は、プレビューの代わりに `npx vite --host 127.0.0.1 --port 3000 --strictPort` を実行します。停止は Ctrl+C です。
 
+ビルド時に `public/ai.html` などの使い方案内も生成します。生成用の API キーは不要です。ホスト名やポート番号が変わるとブラウザの保存先も変わります。ローカル版から公開版の教材にはアクセスしません。
 
-1. Install dependencies:
-   `npm install`
-2. Set the `GEMINI_API_KEY` in [.env.local](.env.local) to your Gemini API key
-3. Run the app:
-   `npm run dev`
+## 教材の作成と取込
 
-<!-- deployment retrigger: 2026-08-24 JST -->
+1. ホームでテーマ、英語レベル、テーマの知識、英文の長さ、解説キャラを選びます。「① 指示をコピー」で作成条件と出力形式をコピーします。コピーを許可していない端末では表示された指示文を手動でコピーできます。
+2. 「② 外部AIで生成」で Gemini、ChatGPT、Claude のいずれかを開き、指示文を貼り付けて自分で送信します。送信前に個人情報が含まれていないか確認してください。
+3. AI が返した回答を全文コピーし、「③ 回答を取り込む」で貼り付けます。本文の文数、単語の枚数、問題数と警告を確認して保存します。末尾の「確認問題を解く」からすぐに解答できます。
+
+| 英文の長さ | 単語カードの目安 | 確認問題 | 段落の目安 |
+| --- | ---: | ---: | ---: |
+| 100 語 | 6 枚 | 2 問 | 2 |
+| 200 語 | 10 枚 | 3 問 | 3 |
+| 400 語 | 20 枚 | 4 問 | 4 |
+| 600 語 | 30 枚 | 5 問 | 4 |
+
+数は生成時の目安です。実際に取り込む件数をプレビューに表示します。正答や訳の妥当性は配布前に確認してください。
+
+### 新しい形式の最小例
+
+```text
+【段落】
+We visited the park.
+私たちは公園を訪れました。
+[解説] visited は visit の過去形です。
+----------
+{"cards":[{"front":"visited","lemma":"visit","back":"訪れた","pronunciation":"[ヴィ]ズィティド","memo":"動詞 visit の過去形。"}],"questions":[{"question":"Where did they go?","choices":["A park.","A library.","A school.","A hospital."],"correctAnswerIndex":0,"explanation":"第1段落の the park が根拠です。"}]}
+----------
+公園には自然に親しむ場所や運動場などがあります。
+```
+
+- 区切り線は半角ハイフン 10 個だけの行を 2 本使います。元の単語配列だけの形式も使えます。問題のない教材は読解画面の「確認問題を作る」から後で追加できます。
+- `front` は本文中の形、`lemma` は原形です。完全一致が優先され、一致しない場合は原形と代表的な活用形を照合します。未登録語の機械翻訳や同じ綴りの別の意味の判定は行いません。
+- `correctAnswerIndex` は A が 0、B が 1、C が 2、D が 3 です。選択肢は重複のない 4 個です。JSON の閉じ忘れ、区切りの不足、空の配列や正解番号の範囲外は画面の案内に従って修正します。
+- テキストだけで読むこともできます。単語と問題がない場合は確認欄にチェックを入れて保存します。単語のみの JSON 配列や旧式の「英単語 / 意味」は「単語カード」欄で読み込みます。
+- 音声用の文別タイムスタンプは `english`、`start`、`end` を含む配列です。保存済みの本文には「＋音源」から文別の配列または単語別の `timestamps` を追加できます。
+
+## 復習・ゲーム・配布
+
+- 「今日の復習」は学習済みで期限を迎えたカードを全教材から集めます。未学習のカードは教材一覧の「単語」で学習します。初回の「むずかしい」「できた」「かんたん」は 1、3、7 日後です。以降はカードごとの記録から次の間隔を計算します。「もう一度」はその場で同じカードを表に戻します。
+- 「4択ゲーム」は異なる意味が 4 種類以上あると遊べます。最後に正答数と間違えた語を確認し、間違えた語だけ、または全問に再挑戦できます。
+- 教材一覧の「教材を書き出す・共有する」で `.readon.json` を保存し、受け取った人は「教材を追加」からそのファイルを選びます。教材の名前、本文、訳、解説、単語、確認問題、**正解と解説**が入ります。個人メモ、復習記録、ブックマーク、画像、音声は含みません。ファイルを渡す前に本文の内容を確認してください。
+- 正解を伏せる配布には読解画面の「PDF」で「生徒用（英文＋問題）」を選びます。「解答・解説のみ」も別に保存できます。「すべて」では解答の前で改ページします。印刷は B5 横を想定しています。
+
+## テスト
+
+```sh
+npm run typecheck
+npm test
+npm run build
+npx playwright install chromium webkit
+```
+
+上記のローカルプレビューを 3000 番で起動したまま、別の端末で次を実行します。ブラウザのテストは一時プロファイルを作り、テスト用の復習記録を投入します。Linux では Playwright が指定するシステムライブラリも必要です。
+
+```sh
+npm run test:browser
+node tools/capture-create-screen.mjs
+node tools/readon-strict-contract-qa.mjs
+node tools/knowledge-depth-qa.mjs
+node tools/mobile-webkit-regression.mjs
+node tools/capture-screenshots.mjs
+```
+
+`npm run test:browser` は Chromium の 320・390・1366 px と WebKit の 393 px で実行します。スクリーンショットは `qa-artifacts/learning/` に出力します。別のローカルポートを使う場合は、環境変数 `APP_URL` にアドレスを指定してください。

@@ -136,6 +136,7 @@ async function readerLayoutState(page) {
         clientWidth: document.documentElement.clientWidth,
         horizontalOverflow: document.documentElement.scrollWidth > document.documentElement.clientWidth,
       },
+      intro: rect(document.querySelector('.readon-reader-intro')),
       guideCount: document.querySelectorAll('.memora-reader-guide').length,
       header: rect(header),
       title: rect(title),
@@ -170,7 +171,12 @@ function assertReaderLayout(state, label, mobile) {
   if (state.main.top < state.header.bottom - 0.5) {
     throw new Error(`${label}: Reader content overlaps the header: ${JSON.stringify(state)}`);
   }
-  const firstSentenceOffset = state.firstSentence.top - state.scroll.top;
+  const intro = state.intro;
+  if (!intro || intro.top < state.scroll.top - 0.5 || intro.height > 156
+      || state.firstSentence.top < intro.bottom - 0.5 || state.firstSentence.top >= state.scroll.bottom) {
+    throw new Error(`${label}: reader controls obscure the first sentence: ${JSON.stringify(state)}`);
+  }
+  const firstSentenceOffset = state.firstSentence.top - state.scroll.top - intro.height;
   if (firstSentenceOffset < -0.5 || firstSentenceOffset > 64) {
     throw new Error(`${label}: first sentence is covered or an obsolete guide still reserves space: ${JSON.stringify(state)}`);
   }
@@ -200,12 +206,16 @@ function assertReaderLayout(state, label, mobile) {
 async function assertMascot(page, expectedPath, label) {
   await page.waitForFunction(path => {
     const images = [...document.images].filter(image => image.src.includes('/memora-world/'));
-    if (images.length !== 1) return false;
+    if (images.length !== (path.endsWith('/create-v1.webp') ? 2 : 1)) return false;
     const image = images[0];
     return new URL(image.src).pathname === path && image.complete && image.naturalWidth > 0;
   }, expectedPath, { timeout: 10_000 }).catch(() => {});
   const state = await mascotState(page);
-  if (state.count !== 1) throw new Error(`${label} must show exactly one MEMORA mascot: ${JSON.stringify(state)}`);
+  const isHome = expectedPath.endsWith('/create-v1.webp');
+  if (state.count !== (isHome ? 2 : 1)) throw new Error(`${label} has an unexpected number of images: ${JSON.stringify(state)}`);
+  if (isHome && (state.images[1]?.src !== '/memora-world/read-v2.webp' || !state.images[1]?.loaded)) {
+    throw new Error('The sample cover on the home screen did not load.');
+  }
   if (state.images[0]?.src !== expectedPath || !state.images[0]?.loaded) {
     throw new Error(`${label} mascot did not load from ${expectedPath}: ${JSON.stringify(state)}`);
   }
@@ -451,9 +461,10 @@ for (const target of targets) {
       '入れたいこと',
       '長文の長さ',
       '性格',
-      'AI Studioで教材をつくる',
-      'できた教材を取り込む',
-      '作成用の指示だけコピー',
+      '教材一覧', '今日の復習', 'サンプルを読む',
+      '① 指示をコピー',
+      '② 外部AIで生成',
+      '③ 回答を取り込む',
     ]) {
       if (!createBodyText.includes(text.replace(/\s+/g, ''))) {
         throw new Error(`Create copy is missing: ${text}`);
@@ -482,7 +493,7 @@ for (const target of targets) {
     for (const text of [
       '教材名',
       '1. 教材データ',
-      'AI Studioで作った結果を貼り付けます。',
+      '外部AIの回答を、先頭から背景知識の最後まで貼り付けてください。',
       '2. 音声',
       '3. タイムスタンプ',
       '4. 単語カード',

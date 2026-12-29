@@ -81,17 +81,21 @@ export const initDB = (): Promise<boolean> => {
 };
 
 export const saveMaterial = async (material: {
+    sampleKey?: string;
+    materialKind?: 'reading' | 'other';
     name: string; 
     mediaFile?: File; 
     textFile?: File; 
     duration?: number; 
     wordFile?: File;
+    quizFile?: File;
     thumbnail?: string;
 }): Promise<number> => {
   const storedMaterial = {
       ...material,
       textFile: await serializeTextFile(material.textFile),
       wordFile: await serializeTextFile(material.wordFile),
+      quizFile: await serializeTextFile(material.quizFile),
   };
   return new Promise((resolve, reject) => {
     const transaction = db.transaction([STORE_NAME], 'readwrite');
@@ -101,7 +105,7 @@ export const saveMaterial = async (material: {
     transaction.oncomplete = () => {
         resolve(request.result as number);
     };
-    transaction.onerror = () => {
+    transaction.onabort = () => {
         console.error('Transaction error on saveMaterial:', transaction.error);
         reject(transaction.error);
     };
@@ -121,6 +125,8 @@ export const getAllMaterials = (): Promise<StoredMaterial[]> => {
                 const { id, name, createdAt, thumbnail, duration, folderId, bgmFile, wordFile, textFile, quizFile, annotationFile, quizBookmarks, globalMemo, inlineNotes, cardStats } = cursor.value;
                 materials.push({ 
                     id, 
+                    sampleKey: cursor.value.sampleKey,
+                    materialKind: cursor.value.materialKind,
                     name, 
                     createdAt, 
                     thumbnail, 
@@ -173,6 +179,26 @@ export const getMaterialById = (id: number): Promise<StoredMaterialWithFiles> =>
         request.onerror = () => reject(request.error);
     });
 };
+
+// Read and merge within the same transaction. Two tabs grading different
+// cards must not replace one another's copy of the material's history.
+export const saveCardReview = (id: number, cardIndex: number, state: SRSState): Promise<void> =>
+    new Promise((resolve, reject) => {
+        const transaction = db.transaction(STORE_NAME, 'readwrite');
+        const store = transaction.objectStore(STORE_NAME);
+        const request = store.get(id);
+        request.onsuccess = () => {
+            const material = request.result;
+            if (!material?.wordFile) {
+                transaction.abort();
+                return;
+            }
+            material.cardStats = { ...material.cardStats, [cardIndex]: state };
+            store.put(material);
+        };
+        transaction.oncomplete = () => resolve();
+        transaction.onabort = () => reject(transaction.error || new Error('単語帳を読み直してください。'));
+    });
 
 export const updateMaterial = async (
     id: number, 
@@ -276,14 +302,13 @@ export const updateMaterial = async (
                     material.cardStats = data.cardStats;
                 }
                 
-                const updateRequest = store.put(material);
-                updateRequest.onsuccess = () => resolve();
-                updateRequest.onerror = () => reject(updateRequest.error);
+                store.put(material);
             } else {
                 reject(new Error('Material not found for update'));
             }
         };
-        getRequest.onerror = () => reject(getRequest.error);
+        transaction.oncomplete = () => resolve();
+        transaction.onabort = () => reject(transaction.error);
     });
 };
 

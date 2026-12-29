@@ -140,7 +140,7 @@ for (const target of targets) {
     await page.goto(baseUrl, { waitUntil: 'domcontentloaded', timeout: 60_000 });
     await page.getByRole('heading', { name: 'リードン READON', exact: true }).waitFor({ state: 'visible', timeout: 30_000 });
     const dialog = await openImporter(page);
-    const textarea = page.getByPlaceholder('AI Studioで作った教材データをここに貼り付けてください');
+    const textarea = page.locator('#add-material-data');
 
     const fieldOrder = await dialog.evaluate(node => {
       const data = node.querySelector('#add-material-data')?.getBoundingClientRect();
@@ -207,7 +207,7 @@ for (const target of targets) {
     // A structurally invalid paste must not enable submit or create an orphan/blank record.
     await page.reload({ waitUntil: 'domcontentloaded' });
     await openImporter(page);
-    const invalidInput = page.getByPlaceholder('AI Studioで作った教材データをここに貼り付けてください');
+    const invalidInput = page.locator('#add-material-data');
     await pasteMaterial(page, invalidInput, invalidMaterial);
     await page.getByText('英文を1文も認識できませんでした。', { exact: false }).waitFor({ state: 'visible', timeout: 10_000 });
     if (!(await page.getByRole('button', { name: '教材として取り込む' }).isDisabled())) {
@@ -219,11 +219,13 @@ for (const target of targets) {
     // Harmless differences are repaired: code fences, a Unicode separator, a trailing comma,
     // and 29 instead of 30 cards must still produce a usable material.
     await page.getByRole('button', { name: '貼り直す' }).click();
-    const tolerantInput = page.getByPlaceholder('AI Studioで作った教材データをここに貼り付けてください');
+    const tolerantInput = page.locator('#add-material-data');
     await pasteMaterial(page, tolerantInput, tolerantMaterial);
     const tolerantPreview = page.getByTestId('material-paste-preview');
     await tolerantPreview.getByText('12文・29枚', { exact: true }).waitFor({ state: 'visible', timeout: 10_000 });
-    await tolerantPreview.getByText('自動で補正して取り込みます', { exact: false }).waitFor({ state: 'visible', timeout: 10_000 });
+    for (const repair of ['Markdownのコードフェンス', '区切り線の記号・長さ', 'JSONの引用符']) {
+      await tolerantPreview.getByText(repair, { exact: false }).waitFor({ state: 'visible', timeout: 10_000 });
+    }
     await page.getByRole('button', { name: '教材として取り込む' }).click();
     await page.getByRole('dialog', { name: '新しい教材を追加' }).waitFor({ state: 'hidden', timeout: 20_000 });
     await assertReaderSentences(page, `${target.name}/tolerant-render`);

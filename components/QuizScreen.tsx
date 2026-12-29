@@ -4,11 +4,13 @@ import { QuizQuestion, TranscriptEntry } from '../types';
 import { Theme } from '../App';
 import BookmarkIcon from './icons/BookmarkIcon';
 import QuizCreationModal from './QuizCreationModal';
+import { parseQuizContent } from '../lib/quiz';
 
 interface QuizScreenProps {
   questions: QuizQuestion[];
   deckName: string;
   onBack: () => void;
+  onRead: (id: number) => void;
   T: Theme;
   bookmarks: number[];
   onUpdateBookmarks: (bookmarks: number[]) => void;
@@ -40,12 +42,12 @@ const QuestionCard: React.FC<{
     };
 
     return (
-        <div className={`p-6 rounded-lg ${T.containerBg} border ${T.border} shadow-lg relative`}>
-            <div className="flex justify-between items-start mb-4">
+        <div className={`readon-question p-4 sm:p-6 rounded-xl ${T.containerBg} border ${T.border} shadow-lg relative`}>
+            <div className="flex justify-between items-center mb-2">
                 <p className={`text-sm font-semibold ${T.textMuted}`}>Question {index}</p>
                 <button 
                     onClick={(e) => { e.stopPropagation(); onToggleBookmark(); }}
-                    className={`p-2 rounded-full transition-colors ${isBookmarked ? 'text-yellow-500' : `${T.textMuted} hover:text-yellow-500`}`}
+                    className={`p-2.5 rounded-full transition-colors ${isBookmarked ? 'text-yellow-500' : `${T.textMuted} hover:text-yellow-500`}`}
                     title={isBookmarked ? "ブックマークを解除" : "ブックマークする"}
                 >
                     <BookmarkIcon filled={isBookmarked} className="w-6 h-6" />
@@ -61,9 +63,9 @@ const QuestionCard: React.FC<{
                     let buttonClass = `${T.button} hover:border-sky-500`;
                     if (isAnswered) {
                         if (isCorrect) {
-                            buttonClass = 'bg-green-500/80 border-green-400 text-white';
+                            buttonClass = 'bg-emerald-700 border-emerald-400 text-white';
                         } else if (isSelected) {
-                            buttonClass = 'bg-red-500/80 border-red-400 text-white';
+                            buttonClass = 'bg-rose-700 border-rose-400 text-white';
                         } else {
                              buttonClass = `${T.button} opacity-60`;
                         }
@@ -84,7 +86,7 @@ const QuestionCard: React.FC<{
             </div>
 
             {isAnswered && (
-                <div className={`mt-4 p-4 rounded-md animate-fade-in border ${selectedChoice === question.correctAnswerIndex ? `bg-green-500/10 border-green-500/30 ${T.textPrimary}` : `bg-red-500/10 border-red-500/30 ${T.textPrimary}`}`}>
+                <div role="status" className={`mt-4 p-3 sm:p-4 rounded-md animate-fade-in border ${selectedChoice === question.correctAnswerIndex ? `bg-green-500/10 border-green-500/30 ${T.textPrimary}` : `bg-red-500/10 border-red-500/30 ${T.textPrimary}`}`}>
                     <div className="flex items-start gap-3">
                         <img
                             src="/memora-world/quiz-v1.webp"
@@ -93,11 +95,11 @@ const QuestionCard: React.FC<{
                             loading="lazy"
                             decoding="async"
                             draggable={false}
-                            className="w-12 h-12 sm:w-14 sm:h-14 object-contain flex-shrink-0 drop-shadow-md select-none pointer-events-none"
+                            className="w-10 h-10 sm:w-14 sm:h-14 object-contain flex-shrink-0 drop-shadow-md select-none pointer-events-none"
                         />
                         <div className="min-w-0">
-                            <h4 className="font-bold mb-2">{selectedChoice === question.correctAnswerIndex ? '正解！' : '残念！'}</h4>
-                            <p className="whitespace-pre-wrap font-sans text-sm">
+                            <h4 className="font-bold mb-2">{selectedChoice === question.correctAnswerIndex ? '正解！' : `正解は ${String.fromCharCode(65 + question.correctAnswerIndex)} です`}</h4>
+                            <p className="whitespace-pre-wrap font-sans text-base leading-relaxed">
                                 {selectedChoice === question.correctAnswerIndex
                                     ? (question.explanationCorrect || question.explanation)
                                     : (question.explanationIncorrect || question.explanation)
@@ -111,7 +113,7 @@ const QuestionCard: React.FC<{
     );
 };
 
-const QuizScreen: React.FC<QuizScreenProps> = ({ questions, deckName, onBack, T, bookmarks, onUpdateBookmarks, transcript, personaProfile, materialId, onUpdateMaterial, onReload }) => {
+const QuizScreen: React.FC<QuizScreenProps> = ({ questions, deckName, onBack, onRead, T, bookmarks, onUpdateBookmarks, transcript, personaProfile, materialId, onUpdateMaterial, onReload }) => {
   const [isReviewMode, setIsReviewMode] = useState(false);
   const [isAddModalOpen, setIsAddModalOpen] = useState(false);
 
@@ -130,6 +132,7 @@ const QuizScreen: React.FC<QuizScreenProps> = ({ questions, deckName, onBack, T,
         ? bookmarks.filter(id => id !== originalIndex)
         : [...bookmarks, originalIndex];
       onUpdateBookmarks(newBookmarks);
+      if (!newBookmarks.length) setIsReviewMode(false);
   };
 
   const handleAnswer = (originalIndex: number, isCorrect: boolean) => {
@@ -141,55 +144,42 @@ const QuizScreen: React.FC<QuizScreenProps> = ({ questions, deckName, onBack, T,
   };
 
   const handleAddQuestions = async (file: File) => {
-      try {
-          const text = await file.text();
-          const newQuestions = JSON.parse(text) as QuizQuestion[];
-          if (!Array.isArray(newQuestions)) {
-              throw new Error("Invalid JSON format");
-          }
-          
-          const updatedQuestions = [...questions, ...newQuestions];
-          const updatedFile = new File([JSON.stringify(updatedQuestions)], 'quiz.json', { type: 'application/json' });
-          
-          await onUpdateMaterial(materialId, { quizFile: updatedFile });
-          onReload(); // Refresh the questions list
-          setIsAddModalOpen(false);
-      } catch (e) {
-          console.error("Failed to add questions", e);
-          alert("問題の追加に失敗しました。JSON形式を確認してください。");
-      }
+      const newQuestions = parseQuizContent(await file.text());
+      const updatedFile = new File([JSON.stringify([...questions, ...newQuestions])], 'quiz.json', { type: 'application/json' });
+      await onUpdateMaterial(materialId, { quizFile: updatedFile });
+      onReload();
+      setIsReviewMode(false);
+      setIsAddModalOpen(false);
   };
 
   return (
-    <div className={`flex flex-col h-screen max-h-screen overflow-hidden ${T.bg}`}>
-      <header className={`flex-shrink-0 flex items-center justify-between p-3 ${T.containerBg} shadow-md z-10 border-b ${T.border}`}>
-        <button onClick={onBack} className={`flex items-center gap-2 px-3 py-2 text-sm ${T.button} rounded-md transition-colors`}>
-          &larr; 戻る
-        </button>
-        <h1 className={`text-xl font-bold ${T.textPrimary}`}>{deckName} - 文法クイズ</h1>
-        <div className="flex justify-end gap-2">
-             <button 
-                onClick={() => setIsAddModalOpen(true)}
-                className={`px-3 py-1 text-xs font-semibold rounded-full transition-colors ${T.button} hover:${T.buttonStrong} flex items-center gap-1`}
-                title="問題を追加"
-            >
-                <span className="text-lg font-bold">+</span> 問題を追加
-            </button>
-            {bookmarks.length > 0 && (
-                <button 
-                    onClick={() => setIsReviewMode(!isReviewMode)}
-                    className={`px-3 py-1 text-xs font-semibold rounded-full transition-colors flex items-center gap-1 ${isReviewMode ? 'bg-yellow-500 text-white' : `${T.button} text-yellow-500`}`}
-                    title={isReviewMode ? "全問題を表示" : "ブックマークのみ表示"}
-                >
-                    <BookmarkIcon filled={true} className="w-4 h-4" />
-                    {isReviewMode ? '復習中' : '復習モード'}
-                </button>
-            )}
+    <div className={`readon-quiz flex flex-col h-[100dvh] overflow-hidden ${T.bg}`}>
+      <header className={`flex-shrink-0 p-3 ${T.containerBg} shadow-md z-10 border-b ${T.border}`}>
+        <div className="flex items-center gap-3 max-w-3xl mx-auto">
+          <button onClick={onBack} className={`px-3 text-sm ${T.button} rounded-xl`}>← 戻る</button>
+          <div className="min-w-0 flex-1 text-center">
+            <h1 className={`text-lg font-bold ${T.textPrimary}`}>確認問題</h1>
+            <p className={`text-sm truncate ${T.textMuted}`} title={deckName}>{deckName}</p>
+          </div>
+          <button onClick={() => setIsAddModalOpen(true)} className={`px-3 text-sm rounded-xl ${T.button}`}>
+            ＋ 問題を追加
+          </button>
         </div>
       </header>
-      
-      <main className="flex-grow overflow-y-auto p-4 md:p-8">
-        <div className="max-w-3xl mx-auto space-y-6">
+      <main className="flex-grow overflow-y-auto px-3 pb-8 md:px-8">
+        <div className="max-w-3xl mx-auto">
+          <div className="flex items-center justify-between gap-2 my-3 text-sm">
+            <span className={T.textMuted}>{isReviewMode ? '復習' : '全'}{displayQuestions.length}問</span>
+            {transcript.length > 0 && <button onClick={() => onRead(materialId)}
+              className={`px-3 rounded-xl ${T.button}`}>本文を読む</button>}
+            {bookmarks.length > 0 && (
+              <button onClick={() => setIsReviewMode(!isReviewMode)} aria-pressed={isReviewMode}
+                className={`px-3 rounded-xl flex items-center gap-1 ${isReviewMode ? 'bg-yellow-300 text-slate-900' : `${T.button} text-yellow-200`}`}>
+                <BookmarkIcon filled className="w-4 h-4" />
+                {isReviewMode ? '全問に戻る' : `復習する（${bookmarks.length}）`}
+              </button>
+            )}
+          </div>
             {displayQuestions.length > 0 ? (
                 displayQuestions.map((item, index) => (
                     <QuestionCard 

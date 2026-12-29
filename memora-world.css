@@ -38,7 +38,7 @@
   display: none;
 }
 
-.memora-world > * {
+.memora-world > :where(:not(.fixed, .absolute, .readon-notice)) {
   position: relative;
   z-index: 1;
 }
@@ -71,7 +71,7 @@
   background-position: 19px 11px, 64px 38px;
 }
 
-.memora-reader-screen > * {
+.memora-reader-screen > :where(:not(.fixed, .absolute)) {
   position: relative;
   z-index: 1;
 }

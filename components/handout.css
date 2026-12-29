@@ -1,0 +1,119 @@
+.readon-print-modal {
+  position: fixed; inset: 0; z-index: 90; padding: min(3vw, 26px);
+  display: grid; place-items: center; background: #050a20cf; backdrop-filter: blur(6px);
+}
+.print-dialog {
+  width: min(1120px, 100%); min-width: 0; height: min(90dvh, 960px);
+  display: grid; grid-template-columns: 320px minmax(0, 1fr);
+  border-radius: 20px; overflow: hidden; border-width: 1px;
+  box-shadow: 0 24px 80px #02091c88;
+}
+.print-options { min-height: 0; display: flex; flex-direction: column; background: #10173566; color: #faf9ff; }
+.print-settings { flex: 1; overflow-y: auto; overscroll-behavior: contain; padding: 0 16px 16px; }
+.print-toolbar { display: flex; justify-content: space-between; gap: 4px; align-items: center; padding: 10px 12px 8px 16px; }
+.print-toolbar h2 { font-size: 18px; }
+.print-toolbar button, .print-settings button, .print-actions button {
+  cursor: pointer; padding: 7px 12px; border-radius: 12px; font-size: 15px; min-height: 44px;
+  border: 1px solid #e6def631; background: #c4bff313; color: #faf9ff; font-weight: 700;
+}
+.print-toolbar button:last-child { padding: 6px; min-width: 44px; display: grid; place-items: center; border-radius: 50%; }
+.print-toolbar svg, .print-actions svg { width: 21px; height: 21px; }
+.print-mobile-toggle { display: none; }
+.print-options button:not(:disabled):hover { filter: brightness(1.18); border-color: #949cde; }
+.print-options button:disabled { cursor: default; opacity: .55; }
+.print-settings fieldset { padding: 10px 0; border: 0; margin: 0 0 8px; }
+.print-settings legend, .print-settings summary { font-weight: 700; font-size: 15px; color: #c4d3ff; }
+.print-settings summary { min-height: 44px; cursor: pointer; }
+.print-settings button { display: block; width: 100%; text-align: left; margin-bottom: 6px; }
+.print-settings button[aria-pressed=true] { border-color: #a3bafd; background: linear-gradient(120deg, #274c93, #554798); }
+.print-settings p { font-size: 14px; line-height: 1.6; color: #d3d6ef; }
+.print-settings label {
+  display: flex; align-items: center; gap: 10px; font-size: 15px;
+  min-height: 44px; cursor: pointer; padding: 5px; border-bottom: 1px solid #e6def619;
+}
+.print-settings input[type=checkbox] { width: 20px; height: 20px; accent-color: #87e7cb; }
+.print-settings details input {
+  border-radius: 10px; padding: 5px 8px; background: #050d3288; font-size: 16px;
+  border: 1px solid #e6def636; width: 122px; margin-left: auto; min-height: 42px;
+}
+.print-actions { padding: 8px 16px 14px; border-top: 1px solid #e6def622; font-size: 14px; }
+.print-actions p { color: #ffe6a0; font-weight: 700; text-align: center; }
+.print-actions button { display: flex; width: 100%; align-items: center; justify-content: center; gap: 7px; margin-top: 7px; }
+.print-actions button:first-of-type { background: linear-gradient(120deg, #bb326d, #a43c92); }
+.print-actions textarea { width: 100%; padding: 5px; color: #0c1531; background: white; font-size: 16px; }
+.print-preview { padding: 14px; min-height: 0; overflow: auto; overscroll-behavior: contain; background: #060b2199; }
+
+#textbook-print-area {
+  min-width: 680px; min-height: 510px; padding: 34px 36px; background: white; color: #18233a;
+  border-radius: 4px; font: 400 13px/1.6 'Noto Sans JP', sans-serif; overflow-wrap: anywhere;
+}
+.handout-heading { display: flex; align-items: end; justify-content: space-between; gap: 20px; padding-bottom: 10px; border-bottom: 2px solid #243250; margin-bottom: 15px; }
+.handout-heading h1 { font-size: 20px; font-weight: 700; line-height: 1.4; margin-top: 4px; }
+.handout-heading small, #textbook-print-area h2 small { font: 700 10px/1.4 Arial, sans-serif; color: #5b538e; letter-spacing: .13em; }
+.handout-target { flex-shrink: 0; font-size: 11px; color: #364561; display: grid; text-align: right; gap: 1px; }
+.handout-target b { font-size: 12px; color: #4d4287; }
+.handout-paragraph { display: flex; gap: 10px; margin-bottom: 7px; }
+.handout-paragraph b, .handout-pair b { color: #624b98; min-width: 16px; padding-top: 2px; font-weight: 700; }
+#textbook-print-area p[lang=en] { font: 400 16px/1.56 Georgia, 'Liberation Serif', serif; }
+#textbook-print-area p strong { color: #b83257; font-weight: 700; }
+.handout-pair { display: grid; grid-template-columns: 20px 1fr 1fr; gap: 10px; padding: 7px 0; border-bottom: 1px solid #dae0ec; }
+.handout-pair p:last-child { border-left: 1px solid #dae0ec; padding-left: 12px; }
+#textbook-print-area section { margin-top: 20px; }
+#textbook-print-area h2 { color: #26375b; padding-left: 9px; border-left: 4px solid #655698; font-size: 15px; font-weight: 700; line-height: 1.5; margin-bottom: 5px; }
+#textbook-print-area h2 small { padding-left: 8px; }
+#textbook-print-area h3 { font-size: 14px; font-weight: 700; line-height: 1.55; }
+#textbook-print-area h3 b { margin-right: 6px; color: #554695; font-weight: 700; }
+.handout-words { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); column-gap: 24px; }
+.handout-words p { padding-block: 6px; border-bottom: 1px solid #dae0ec; }
+.handout-words p::before { content: ''; display: inline-block; width: 10px; height: 10px; border: 1px solid #717b90; margin-right: 6px; }
+.handout-words span { font-size: 12px; color: #505e7b; }
+.handout-question, .handout-answer, .handout-note { border-bottom: 1px solid #dae0ec; padding: 8px 0; }
+.handout-question ol { display: grid; grid-template-columns: 1fr 1fr; gap: 2px 24px; padding: 3px 0 0 28px; list-style: none; }
+.handout-question li { display: flex; gap: 8px; font: 400 14px/1.5 Arial, 'Noto Sans JP', sans-serif; }
+.handout-question li b { color: #485880; }
+.handout-question h3::after { content: '（　　 ）'; float: right; color: #515e80; font-size: 12px; }
+.handout-answer, .handout-note { padding: 12px 0; }
+.handout-answer p, .handout-note p { margin: 4px 0 0 28px; white-space: pre-wrap; }
+#textbook-print-area .handout-answers { margin-top: 0; }
+#textbook-print-area .handout-answers h2 { flex-shrink: 0; margin: 0; }
+#textbook-print-area .handout-new-page { border-top: 2px dashed #969db0; margin-top: 24px; padding-top: 24px; }
+
+@media screen and (max-width: 767px) {
+  .print-dialog { grid-template-columns: minmax(0, 1fr); height: 94dvh; }
+  .print-mobile-toggle { display: block; font-size: 14px; padding-inline: 8px; }
+  .print-toolbar { padding: 7px 8px; }
+  .print-toolbar h2 { font-size: clamp(14px, 4vw, 18px); }
+  .print-dialog[data-preview=false] .print-preview, .print-dialog[data-preview=true] .print-settings { display: none; }
+  .print-dialog[data-preview=true] { grid-template-rows: auto 1fr auto; }
+  .print-dialog[data-preview=true] .print-options { display: contents; }
+  .print-dialog[data-preview=true] .print-actions { grid-row: 3; }
+  .print-preview { padding: 0; }
+  #textbook-print-area { min-width: 0; padding: 16px; }
+  .handout-heading { flex-direction: column; align-items: start; gap: 6px; }
+  .handout-target { text-align: left; }
+  .handout-question ol, .handout-words { grid-template-columns: 1fr; }
+}
+@media screen and (max-height: 460px) {
+  .print-options { overflow-y: auto; display: block; }
+  .print-settings { overflow-y: visible; }
+}
+@media print {
+  body:has(.readon-print-modal) > :not(.readon-print-modal),
+  .readon-print-modal .print-options { display: none !important; }
+  html:has(#textbook-print-area), body:has(#textbook-print-area),
+  .readon-print-modal, body:has(#textbook-print-area) .print-dialog, .print-preview, #textbook-print-area {
+    display: block !important; position: static !important; background: white !important; color: black;
+    height: auto !important; min-height: 0 !important; max-height: none !important;
+    width: 100% !important; min-width: 0 !important; max-width: none !important;
+    margin: 0 !important; padding: 0 !important; border: 0 !important;
+    box-shadow: none !important; overflow: visible !important; backdrop-filter: none !important;
+    border-radius: 0 !important; outline: none !important; transform: none !important;
+    print-color-adjust: exact; -webkit-print-color-adjust: exact;
+  }
+  .handout-heading, #textbook-print-area h2, #textbook-print-area h3 { break-after: avoid; }
+  .handout-heading, .handout-pair, .handout-question, .handout-answer, .handout-words p, .handout-note { break-inside: avoid; }
+  .handout-note { padding-block: 6px; }
+  .handout-questions { break-inside: avoid; }
+  .handout-paragraph p { orphans: 2; widows: 2; }
+  #textbook-print-area .handout-new-page { break-before: page; page-break-before: always; border: none; padding: 0; margin: 0; }
+}

@@ -1,3 +1,5 @@
+import { paragraphIndices } from '../lib/paragraphs';
+import { buildWordLookup, normalizeWord } from '../lib/wordLookup';
 
 import React, { useState, useRef, useEffect, useLayoutEffect, useCallback, useMemo } from 'react';
 import { TranscriptEntry, QuizQuestion, Card, InlineNote } from '../types';
@@ -28,6 +30,7 @@ interface ReaderScreenProps {
   onBack: () => void;
   title: string;
   thumbnailUrl?: string;
+  savedMessage?: string;
   duration?: number;
   bgmFile?: File;
   annotationFile?: File;
@@ -223,7 +226,7 @@ const parsePersonaAvatarProfiles = (profile: string | null): PersonaAvatarProfil
     return parsed.filter(persona => persona.name);
 };
 
-const ReaderScreen: React.FC<ReaderScreenProps> = ({ mediaUrl, transcript, onBack, title, thumbnailUrl, duration: totalDuration, bgmFile, annotationFile, materialId, hasWordFile, registeredWords = [], onStartStudy, T, personaProfile, backgroundInfo, hasQuizFile, onStartQuiz, onUpdateMaterial, globalMemo: initialGlobalMemo, inlineNotes: initialInlineNotes }) => {
+const ReaderScreen: React.FC<ReaderScreenProps> = ({ mediaUrl, transcript, onBack, title, savedMessage, thumbnailUrl, duration: totalDuration, bgmFile, annotationFile, materialId, hasWordFile, registeredWords = [], onStartStudy, T, personaProfile, backgroundInfo, hasQuizFile, onStartQuiz, onUpdateMaterial, globalMemo: initialGlobalMemo, inlineNotes: initialInlineNotes }) => {
   const audioRef = useRef<HTMLAudioElement>(null);
   const bgmAudioRef = useRef<HTMLAudioElement>(null);
   const scrollContainerRef = useRef<HTMLDivElement>(null);
@@ -289,6 +292,10 @@ const ReaderScreen: React.FC<ReaderScreenProps> = ({ mediaUrl, transcript, onBac
   const [showEnglish, setShowEnglish] = useState(true);
   const [showJapanese, setShowJapanese] = useState(false);
   const [showExplanation, setShowExplanation] = useState(false);
+  const [showParagraphs, setShowParagraphs] = useState(false);
+  const paragraphs = useMemo(() => paragraphIndices(transcript), [transcript]);
+  const blocks = useMemo(() => showParagraphs ? paragraphs : transcript.map((_, index) => [index]),
+      [showParagraphs, paragraphs, transcript]);
   const [isSideBySide, setIsSideBySide] = useState(false);
   const [useTTS, setUseTTS] = useState(!mediaUrl);
   const [abLoop, setAbLoop] = useState<{ a: number | null, b: number | null }>({ a: null, b: null });
@@ -387,7 +394,12 @@ const ReaderScreen: React.FC<ReaderScreenProps> = ({ mediaUrl, transcript, onBac
   const [newNoteText, setNewNoteText] = useState('');
 
   // Registered Word Pop State
-  const [activeWordPopup, setActiveWordPopup] = useState<{ card: Card, position: { top: number, left: number, width: number } } | null>(null);
+  const [activeWordPopup, setActiveWordPopup] = useState<{ card: Card, surface: string, position: { top: number, left: number, width: number } } | null>(null);
+  const popupLemma = activeWordPopup?.card.lemma || activeWordPopup?.card.front;
+  const wordFormHint = activeWordPopup && popupLemma && !popupLemma.includes(' ')
+      && (activeWordPopup.surface !== normalizeWord(popupLemma) || popupLemma !== activeWordPopup.card.front)
+      ? `本文 ${activeWordPopup.surface} ／ 原形 ${popupLemma}`
+      : '';
 
   // Grammar Term Pop State
   const [activeGrammarTerm, setActiveGrammarTerm] = useState<{ term: GrammarTerm, position: { top: number, left: number, width: number } } | null>(null);
@@ -526,43 +538,9 @@ const ReaderScreen: React.FC<ReaderScreenProps> = ({ mediaUrl, transcript, onBac
       return new RegExp(`(${sortedGrammarTerms.map(t => escapeRegExp(t.term)).join('|')})`, 'g');
   }, [sortedGrammarTerms]);
 
-  // Precompute registeredWords lookup optimization
-  const precomputedRegisteredWords = useMemo(() => {
-      return (registeredWords || []).map(c => {
-          const contentWithoutNotes = c.front.toLowerCase()
-              .replace(/\[.*?\]/g, '')
-              .replace(/\(.*?\)/g, '')
-              .replace(/【.*?】/g, '')
-              .replace(/[^\w\s']/g, ''); 
-          const cardWords: string[] = contentWithoutNotes.match(/[a-z0-9']+/g) || [];
-          return { card: c, cardWords };
-      });
-  }, [registeredWords]);
+  const lookupWords = useMemo(() => buildWordLookup(registeredWords), [registeredWords]);
 
-  // Fast direct lookup logic targeting registered cards
-  const findRegisteredCard = useCallback((cleanTranscriptWord: string) => {
-      // Vocabulary cards are learning content, not user-created inline notes.
-      // Keep them tappable even when the user temporarily hides inline notes.
-      if (cleanTranscriptWord.length <= 1 || precomputedRegisteredWords.length === 0) return undefined;
-      
-      for (let i = 0; i < precomputedRegisteredWords.length; i++) {
-          const { card, cardWords } = precomputedRegisteredWords[i];
-          if (cardWords.includes(cleanTranscriptWord)) return card;
-          if (cleanTranscriptWord.length >= 5) {
-              const transcriptPrefix = cleanTranscriptWord.substring(0, 5);
-              const hasPrefixMatch = cardWords.some(cw => cw.length >= 5 && cw.substring(0, 5) === transcriptPrefix);
-              if (hasPrefixMatch) return card;
-          }
-          if (cleanTranscriptWord.endsWith('s') && cardWords.includes(cleanTranscriptWord.slice(0, -1))) return card;
-          if (cleanTranscriptWord.endsWith('es') && cardWords.includes(cleanTranscriptWord.slice(0, -2))) return card;
-          if (cleanTranscriptWord.endsWith('ed') && cardWords.includes(cleanTranscriptWord.slice(0, -2))) return card;
-          if (cleanTranscriptWord.endsWith('d') && cardWords.includes(cleanTranscriptWord.slice(0, -1))) return card;
-          if (cleanTranscriptWord.endsWith('ing') && cardWords.includes(cleanTranscriptWord.slice(0, -3))) return card;
-      }
-      return undefined;
-  }, [precomputedRegisteredWords]);
-
-  const cleanText = (text: string) => {
+  const cleanText = (text = '') => {
     if (!text) return '';
     return text
       .replace(/\[(?:その日本語訳|英文の第[0-9一二三四五六七八九十]+文)\]/g, '')
@@ -576,7 +554,9 @@ const ReaderScreen: React.FC<ReaderScreenProps> = ({ mediaUrl, transcript, onBac
       return normalized.includes('[') || normalized.includes(']') ? normalized : `[${normalized}]`;
   };
 
-  const normalizeForMatch = (str: string) => str.toLowerCase().replace(/[^a-z0-9']/g, '');
+  const sentenceCards = useMemo(() => transcript.map(entry =>
+      lookupWords(cleanText(entry.english).split(/\s+/).filter(Boolean))
+  ), [transcript, lookupWords]);
 
   const { sentenceStartIndices, totalWordCount } = useMemo(() => {
       let count = 0;
@@ -872,6 +852,7 @@ const ReaderScreen: React.FC<ReaderScreenProps> = ({ mediaUrl, transcript, onBac
           const rect = e.currentTarget.getBoundingClientRect();
           setActiveWordPopup({
               card: registeredCard,
+              surface: normalizeWord(e.currentTarget.textContent || ''),
               position: { top: rect.top, left: rect.left, width: rect.width }
           });
           setSelectionMenu(null);
@@ -1352,6 +1333,89 @@ const ReaderScreen: React.FC<ReaderScreenProps> = ({ mediaUrl, transcript, onBac
       || isRsvpModeOpen
   );
 
+  const isActiveSentence = (index: number) =>
+    currentTime >= transcript[index].start && currentTime < transcript[index].end;
+
+  const renderEnglishSentence = (index: number, position: number) => {
+    const words = cleanText(transcript[index].english).split(/\s+/).filter(Boolean);
+    const sentenceStartIndex = sentenceStartIndices[index];
+    return (
+      <React.Fragment key={index}>
+        {position > 0 && ' '}
+        <span id={showParagraphs ? `sentence-${index}` : undefined}
+          className={showParagraphs && isPlaying && isActiveSentence(index) ? T.highlightBg : undefined}>
+          {words.map((word, wIdx) => {
+              const globalWordIndex = sentenceStartIndex + wIdx;
+              const isPacerActive = speedTimerState === 'running' &&
+                                    isPacerEnabled &&
+                                    globalWordIndex >= currentPacerIndex &&
+                                    globalWordIndex < currentPacerIndex + chunkSize;
+
+              const registeredCard = sentenceCards[index]?.[wIdx];
+              const note = showInlineNotes ? getEnglishNoteForWord(globalWordIndex) : null;
+              return (
+                  <React.Fragment key={wIdx}>
+                    {wIdx > 0 && ' '}
+                    <span
+                     id={`pacer-word-${globalWordIndex}`}
+                     data-word-card={registeredCard ? registeredCard.front : undefined}
+                     role={registeredCard || note ? 'button' : undefined}
+                     tabIndex={registeredCard || note ? 0 : undefined}
+                     onClick={(e) => handleSingleWordClick(e, globalWordIndex, registeredCard)}
+                     onKeyDown={(e) => {
+                         if ((registeredCard || note) && (e.key === 'Enter' || e.key === ' ')) {
+                             e.preventDefault();
+                             handleSingleWordClick(e as unknown as React.MouseEvent<HTMLSpanElement>, globalWordIndex, registeredCard);
+                         }
+                     }}
+                     className={`inline-block transition-all duration-100 rounded-sm cursor-text select-text relative
+                       ${isPacerActive ? `border-b-2 ${T.textPrimary}` : ''}
+                       ${note ? 'border-b-2 border-dotted border-yellow-400 bg-yellow-400/20 cursor-pointer' : ''}
+                       ${registeredCard && showInlineNotes ? 'border-b-2 border-yellow-300 bg-yellow-300/25 text-yellow-100 font-bold cursor-pointer' : ''}
+                       ${registeredCard && !showInlineNotes ? 'cursor-pointer' : ''}
+                     `}
+                     style={{
+                         ...(isPacerActive ? { borderColor: 'var(--accent-color, #38bdf8)', color: 'var(--accent-color, #38bdf8)' } : {}),
+                         touchAction: registeredCard || note ? 'manipulation' : 'auto',
+                         WebkitTapHighlightColor: 'transparent',
+                     }}
+                  >
+                      {word}
+                    </span>
+                  </React.Fragment>
+              );
+          })}
+        </span>
+      </React.Fragment>
+    );
+  };
+
+  const renderSentenceExplanation = (index: number) => {
+    const entry = transcript[index];
+    if (!entry.explanation) return null;
+    return (
+      <div key={index}
+           id={`sentence-exp-${index}`}
+           className={`memora-reader-explanation mt-3 p-3 rounded-lg bg-black/20 border border-white/5 ${T.textSecondary} whitespace-pre-wrap`}
+           style={{ fontSize: '0.7em' }}
+       >
+          <div className="flex items-center gap-2 mb-2 text-sky-400 font-bold text-xs uppercase tracking-wider">
+              <LightBulbIcon className="w-5 h-5" />
+          </div>
+          {renderExplanationWithPersonas(
+              entry.explanation
+               .replace(/__PERSONA_PROFILE__[\s\S]*?__END_PERSONA__/, '')
+               .replace(/__BACKGROUND_INFO__[\s\S]*?__END_BACKGROUND__/, '')
+               .replace(/(?:命名した|名前)[:：]\s*/g, '')
+               .replace(/命名した/g, '')
+               .replace(/\[(?:その日本語訳|英文の第[0-9一二三四五六七八九十]+文)\]/g, '')
+               .trim(),
+              index
+          )}
+      </div>
+    );
+  };
+
   return (
     <div ref={readerScreenRef} className={`memora-reader-screen ${isHeaderVisible ? 'memora-reader-screen--header-visible' : ''} ${!isSpeedMode && !isControlsVisible ? 'memora-reader-screen--player-collapsed' : ''} flex flex-col h-[100dvh] max-h-[100dvh] overflow-hidden ${T.bg} ${T.textPrimary}`}>
       {/* RSVP Screen Overlay */}
@@ -1583,7 +1647,7 @@ const ReaderScreen: React.FC<ReaderScreenProps> = ({ mediaUrl, transcript, onBac
                         <button
                             onClick={() => onStartQuiz(materialId)}
                             className={`p-2 rounded-full flex-shrink-0 ${T.button} hover:bg-white/10 text-indigo-400`}
-                            title="クイズ"
+                            title="確認問題を解く"
                         >
                         <QuizIcon />
                         </button>
@@ -1592,7 +1656,7 @@ const ReaderScreen: React.FC<ReaderScreenProps> = ({ mediaUrl, transcript, onBac
                         <button 
                             onClick={() => setIsQuizModalOpen(true)}
                             className={`p-2 rounded-full flex-shrink-0 ${T.button} hover:bg-white/10 text-gray-400`}
-                            title="クイズを作成"
+                            title="確認問題を作る"
                         >
                             <QuizIcon className="opacity-50" />
                         </button>
@@ -1655,121 +1719,54 @@ const ReaderScreen: React.FC<ReaderScreenProps> = ({ mediaUrl, transcript, onBac
                   </div>
               ) : (
                   <div className="memora-reader-document max-w-4xl mx-auto space-y-6">
-                      {transcript.map((entry, index) => {
-                          const isActive = currentTime >= entry.start && currentTime < entry.end;
-                          const sentenceStartIndex = sentenceStartIndices[index];
-                          const words = cleanText(entry.english).trim().split(/\s+/).filter(w => w.length > 0);
-
+                      {!isSpeedMode && (
+                          <div className="readon-reader-intro">
+                              {savedMessage && <p className="readon-saved" role="status">{savedMessage}</p>}
+                              <div className="readon-reading-mode">
+                                  <span>{totalWordCount}語{paragraphs.length > 1 && `・${paragraphs.length}段落`}</span>
+                                  {transcript.length > 1 && (
+                                      <div role="group" aria-label="本文の表示">
+                                          <button type="button" aria-pressed={!showParagraphs}
+                                              onClick={() => setShowParagraphs(false)}>一文ずつ</button>
+                                          <button type="button" aria-pressed={showParagraphs}
+                                              onClick={() => setShowParagraphs(true)}>
+                                              {paragraphs.length > 1 ? '段落で読む' : '続けて読む'}
+                                          </button>
+                                      </div>
+                                  )}
+                              </div>
+                              {showEnglish && showInlineNotes && registeredWords.length > 0 && (
+                                  <p><span>黄色の単語</span>をタップして意味を確認</p>
+                              )}
+                          </div>
+                      )}
+                      {blocks.map((indices, blockIndex) => {
+                          const isActive = indices.some(isActiveSentence);
                           return (
-                              <div 
-                                key={index} 
-                                id={`sentence-${index}`}
+                              <div key={indices[0]}
+                                id={showParagraphs ? `paragraph-${blockIndex}` : `sentence-${indices[0]}`}
                                 className={`memora-reader-sentence relative p-4 rounded-xl transition-all duration-100 ${isActive && isPlaying ? `${T.highlightBg} scale-[1.01] shadow-lg ring-1 ${T.accent}` : 'hover:bg-white/5'} group`}
                               >
-                                   {(hasMedia || useTTS) && (
-                                       <button 
-                                          onClick={() => { 
-                                              if (useTTS) {
-                                                   setIsPlaying(true);
-                                                   speakSentence(index);
-                                               } else if (audioRef.current) {
-                                                  audioRef.current.currentTime = entry.start; 
-                                                  safePlay(audioRef.current);
-                                                  setIsPlaying(true);
-                                              }
-                                          }}
-                                          className="absolute -left-2 top-4 p-1 opacity-0 group-hover:opacity-100 transition-opacity text-sky-400"
-                                       >
-                                          <PlayIcon />
-                                       </button>
-                                   )}
-
-                                   <div className={isSideBySide ? "grid grid-cols-1 md:grid-cols-2 gap-6" : "space-y-2"}>
-                                       {/* English Column */}
-                                       <div className={isSideBySide ? "pr-3 md:border-r md:border-white/10" : ""}>
-                                           {showEnglish && (
-                                       <div className={`font-medium leading-relaxed mb-2 ${isActive ? 'text-white' : T.textPrimary}`}>
-                                           {words.map((word, wIdx) => {
-                                               const globalWordIndex = sentenceStartIndex + wIdx;
-                                               const isPacerActive = speedTimerState === 'running' && 
-                                                                     isPacerEnabled && 
-                                                                     globalWordIndex >= currentPacerIndex && 
-                                                                     globalWordIndex < currentPacerIndex + chunkSize;
-                                               
-                                               const cleanTranscriptWord = normalizeForMatch(word);
-                                               
-                                               const registeredCard = findRegisteredCard(cleanTranscriptWord);
-                                               const note = showInlineNotes ? getEnglishNoteForWord(globalWordIndex) : null;
-                                               return (
-                                                   <span 
-                                                      key={wIdx} 
-                                                      id={`pacer-word-${globalWordIndex}`}
-                                                      data-word-card={registeredCard ? registeredCard.front : undefined}
-                                                      role={registeredCard || note ? 'button' : undefined}
-                                                      tabIndex={registeredCard || note ? 0 : undefined}
-                                                      onClick={(e) => handleSingleWordClick(e, globalWordIndex, registeredCard)}
-                                                      onKeyDown={(e) => {
-                                                          if ((registeredCard || note) && (e.key === 'Enter' || e.key === ' ')) {
-                                                              e.preventDefault();
-                                                              handleSingleWordClick(e as unknown as React.MouseEvent<HTMLSpanElement>, globalWordIndex, registeredCard);
-                                                          }
-                                                      }}
-                                                      className={`inline-block pr-1.5 transition-all duration-100 rounded-sm cursor-text select-text relative
-                                                        ${isPacerActive ? `border-b-2 ${T.textPrimary}` : ''}
-                                                        ${note ? 'border-b-2 border-dotted border-yellow-400 bg-yellow-400/20 cursor-pointer' : ''}
-                                                        ${registeredCard && showInlineNotes ? 'border-b-2 border-yellow-300 bg-yellow-300/25 text-yellow-100 font-bold cursor-pointer' : ''}
-                                                        ${registeredCard && !showInlineNotes ? 'cursor-pointer' : ''}
-                                                      `}
-                                                      style={{
-                                                          ...(isPacerActive ? { borderColor: 'var(--accent-color, #38bdf8)', color: 'var(--accent-color, #38bdf8)' } : {}),
-                                                          touchAction: registeredCard || note ? 'manipulation' : 'auto',
-                                                          WebkitTapHighlightColor: 'transparent',
-                                                      }}
-                                                   >
-                                                       {word}
-                                                   </span>
-                                               );
-                                           })}
-                                       </div>
-                                   )}
-                                   
-                                       </div>
-
-                                       {/* Japanese Column */}
-                                       <div>
-                                           {showJapanese && entry.japanese && cleanText(entry.japanese) && (
-                                       <p 
-                                            id={`sentence-jp-${index}`}
-                                            className={`leading-relaxed ${T.textPrimary} ${isSideBySide ? '' : `border-l-2 ${T.accent} pl-3 mb-2`}`}
-                                        >
-                                           {renderTextWithNotes(cleanText(entry.japanese), index, 'japanese')}
-                                       </p>
-                                   )}
-
-                                       </div>
-                                   </div>
-
-                                   {showExplanation && entry.explanation && (
-                                       <div 
-                                            id={`sentence-exp-${index}`}
-                                            className={`memora-reader-explanation mt-3 p-3 rounded-lg bg-black/20 border border-white/5 ${T.textSecondary} whitespace-pre-wrap`}
-                                            style={{ fontSize: '0.7em' }}
-                                        >
-                                           <div className="flex items-center gap-2 mb-2 text-sky-400 font-bold text-xs uppercase tracking-wider">
-                                               <LightBulbIcon className="w-5 h-5" />
-                                           </div>
-                                           {renderExplanationWithPersonas(
-                                               entry.explanation
-                                                .replace(/__PERSONA_PROFILE__[\s\S]*?__END_PERSONA__/, '')
-                                                .replace(/__BACKGROUND_INFO__[\s\S]*?__END_BACKGROUND__/, '')
-                                                .replace(/(?:命名した|名前)[:：]\s*/g, '')
-                                                .replace(/命名した/g, '')
-                                                .replace(/\[(?:その日本語訳|英文の第[0-9一二三四五六七八九十]+文)\]/g, '')
-                                                .trim(),
-                                               index
-                                           )}
-                                       </div>
-                                   )}
+                                  {showParagraphs && paragraphs.length > 1 && (
+                                      <h2 className="readon-paragraph-label">第{blockIndex + 1}段落</h2>
+                                  )}
+                                  <div className={isSideBySide ? "grid grid-cols-1 md:grid-cols-2 gap-6" : "space-y-2"}>
+                                      {showEnglish && (
+                                          <div className={`font-medium leading-relaxed ${isActive ? 'text-white' : T.textPrimary} ${isSideBySide ? 'pr-3 md:border-r md:border-white/10' : ''}`}>
+                                              {indices.map(renderEnglishSentence)}
+                                          </div>
+                                      )}
+                                      {showJapanese && indices.some(i => cleanText(transcript[i].japanese)) && (
+                                          <p className={`leading-relaxed ${T.textPrimary} ${isSideBySide ? '' : `border-l-2 ${T.accent} pl-3`}`}>
+                                              {indices.map(index => (
+                                                  <span key={index} id={`sentence-jp-${index}`}>
+                                                      {renderTextWithNotes(cleanText(transcript[index].japanese), index, 'japanese')}
+                                                  </span>
+                                              ))}
+                                          </p>
+                                      )}
+                                  </div>
+                                  {showExplanation && indices.map(renderSentenceExplanation)}
                               </div>
                           );
                       })}
@@ -1778,10 +1775,10 @@ const ReaderScreen: React.FC<ReaderScreenProps> = ({ mediaUrl, transcript, onBac
                           <div>
                               <span>READ COMPLETE</span>
                               <h2>読み終わりました！</h2>
-                              <p>次は、単語の復習か確認クイズへ進めます。</p>
+                              <p>{hasQuizFile ? '内容をどこまで理解できたか、確かめてみましょう。' : 'この英文をもとに、確認問題を作れます。'}</p>
                               <div>
                                   {hasWordFile && <button type="button" onClick={() => onStartStudy(materialId)}>単語を復習</button>}
-                                  <button type="button" onClick={() => hasQuizFile ? onStartQuiz(materialId) : setIsQuizModalOpen(true)}>クイズへ</button>
+                                  <button type="button" onClick={() => hasQuizFile ? onStartQuiz(materialId) : setIsQuizModalOpen(true)}>{hasQuizFile ? '確認問題を解く' : '確認問題を作る'}</button>
                               </div>
                           </div>
                       </section>
@@ -2389,14 +2386,15 @@ const ReaderScreen: React.FC<ReaderScreenProps> = ({ mediaUrl, transcript, onBac
           >
               <div className="border-b border-slate-600/50 pb-2 mb-2">
                   <div className="font-bold text-lg text-sky-300 leading-tight">{activeWordPopup.card.front}</div>
+                  {wordFormHint && <div className="mt-1 text-sm text-slate-200">{wordFormHint}</div>}
                   {activeWordPopup.card.pronunciation && (
-                      <div className="text-xs text-slate-400 mt-0.5 font-mono">{formatPronunciation(activeWordPopup.card.pronunciation)}</div>
+                      <div className="text-sm text-slate-300 mt-0.5 font-mono">{formatPronunciation(activeWordPopup.card.pronunciation)}</div>
                   )}
               </div>
               
               <div className="font-bold text-base text-amber-400 mb-2 leading-snug">{activeWordPopup.card.back}</div>
               
-              <div className="text-xs text-slate-300 whitespace-pre-wrap border-t border-slate-600/50 pt-2 mt-2 leading-relaxed opacity-90">
+              <div className="text-sm text-slate-200 whitespace-pre-wrap border-t border-slate-600/50 pt-2 mt-2 leading-relaxed">
                   <div className="font-bold text-emerald-300 mb-1">単語メモ</div>
                   {activeWordPopup.card.memo || 'この単語にはメモがありません。'}
               </div>
@@ -2410,14 +2408,15 @@ const ReaderScreen: React.FC<ReaderScreenProps> = ({ mediaUrl, transcript, onBac
               role="dialog"
               aria-modal="true"
               aria-label={`${activeWordPopup.card.front} の単語情報`}
-              className="sm:hidden fixed z-50 left-3 right-3 bottom-3 max-h-[72dvh] overflow-hidden rounded-2xl bg-slate-800 text-white border border-slate-600 shadow-2xl animate-fade-in"
+              className="sm:hidden fixed z-50 left-3 right-3 bottom-3 max-h-[72dvh] overflow-y-auto rounded-2xl bg-slate-800 text-white border border-slate-600 shadow-2xl animate-fade-in"
               style={{ paddingBottom: 'max(0.75rem, env(safe-area-inset-bottom))' }}
               onClick={(e) => e.stopPropagation()}
           >
-              <div className="max-h-[72dvh] overflow-y-auto p-4 pb-2">
+              <div className="p-4 pb-2">
                   <div className="flex items-start justify-between gap-3 border-b border-slate-600/50 pb-3 mb-3">
                       <div className="min-w-0">
                           <div className="font-bold text-xl text-sky-300 leading-tight break-words">{activeWordPopup.card.front}</div>
+                          {wordFormHint && <div className="mt-1 text-sm text-slate-200">{wordFormHint}</div>}
                           {activeWordPopup.card.pronunciation && (
                               <div className="text-sm text-slate-400 mt-1 font-mono">{formatPronunciation(activeWordPopup.card.pronunciation)}</div>
                           )}

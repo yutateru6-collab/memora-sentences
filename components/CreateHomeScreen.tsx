@@ -1,7 +1,11 @@
+import { copyInstructions, EXTERNAL_AI_OPTIONS, type ExternalAiProvider } from '../lib/externalAi';
 import React, { useCallback, useMemo, useState } from 'react';
 import type { PromptPersonaSelection } from './PromptLibraryScreen';
 import {
   buildReadingPrompt,
+  readingTargets,
+  READING_LEVELS,
+  READING_LENGTHS,
   getReaderCompatibleRole,
   KNOWLEDGE_DEPTH_OPTIONS,
   type KnowledgeDepth,
@@ -12,56 +16,17 @@ import '../create-ai-picker.css';
 
 interface CreateHomeScreenProps {
   onOpenLibrary: () => void;
+  onOpenSample: () => void;
+  sampleSaved: boolean;
+  sampleDisabled: boolean;
+  dueCardCount: number;
+  onStartDailyReview: () => void;
+  error: string | null;
   onOpenOtherModes: () => void;
   onNavigateToPasteJSON: (personas: PromptPersonaSelection[]) => void;
 }
 
-type ExternalAiProvider = 'gemini' | 'chatgpt' | 'claude';
-
-interface ExternalAiOption {
-  id: ExternalAiProvider;
-  label: string;
-  url: string;
-  mark: string;
-}
-
 const EXTERNAL_AI_STORAGE_KEY = 'readon-preferred-external-ai';
-
-const EXTERNAL_AI_OPTIONS: ExternalAiOption[] = [
-  {
-    id: 'gemini',
-    label: 'Gemini',
-    url: 'https://gemini.google.com/app',
-    mark: 'G',
-  },
-  {
-    id: 'chatgpt',
-    label: 'ChatGPT',
-    url: 'https://chatgpt.com/',
-    mark: 'GPT',
-  },
-  {
-    id: 'claude',
-    label: 'Claude',
-    url: 'https://claude.ai/new',
-    mark: 'C',
-  },
-];
-
-const levelOptions = {
-  '日本の「英検1級」レベル': '1級',
-  '日本の「英検準1級」レベル': '準1級',
-  '日本の「英検2級」レベル': '2級',
-  '日本の「英検準2級」レベル': '準2級',
-  '日本の「英検3級」レベル': '3級',
-  '日本の「大学入学共通テスト英語」で高得点を狙えるレベル': '共テ',
-};
-
-const lengthOptions = {
-  '200': '200語',
-  '400': '400語',
-  '600': '600語',
-};
 
 const roleOptions = [
   'やさしく導く先生',
@@ -95,26 +60,28 @@ const traitOptions = [
 const knowledgeDepthShortLabels: Record<KnowledgeDepth, string> = {
   beginner: '初心者',
   familiar: 'ある程度',
-  advanced: 'かなり詳しい',
+  advanced: '詳しい',
   expert: '専門家級',
 };
 
 const roleShortLabels: Record<string, string> = {
   'やさしく導く先生': 'やさしい先生',
-  'ミステリー小説の探偵': 'ミステリー探偵',
+  'ミステリー小説の探偵': '名探偵',
   '異世界から来た騎士': '異世界の騎士',
 };
 
 const traitShortLabels: Record<string, string> = {
-  'やさしくて、まなびを楽しませてくれる！': 'やさしく楽しい',
-  'とにかく褒めてくれる': 'とにかく褒める',
-  '完全なるポジティブ': '完全ポジティブ',
+  'やさしくて、まなびを楽しませてくれる！': '親切で楽しい',
+  'とにかく褒めてくれる': '褒め上手',
+  'ものすごく真面目': '超真面目',
+  '徹底的に論理的': '論理的',
+  '完全なるポジティブ': '前向き',
   '異常なまでに好奇心旺盛': '好奇心旺盛',
-  'お節介すぎるほど世話好き': 'とても世話好き',
-  'ひねくれすぎな皮肉屋': 'ひねくれた皮肉屋',
-  '口がものすごく悪い': 'かなり口が悪い',
-  '無理やりすぎる例え話が好き': '強引な例え好き',
-  '空気も凍るダジャレを挟む': '寒いダジャレ好き',
+  'お節介すぎるほど世話好き': '世話好き',
+  'ひねくれすぎな皮肉屋': '皮肉屋',
+  '口がものすごく悪い': '口が悪い',
+  '無理やりすぎる例え話が好き': '例え話好き',
+  '空気も凍るダジャレを挟む': 'ダジャレ好き',
 };
 
 const BookIcon = () => (
@@ -154,6 +121,12 @@ const WandIcon = () => (
 
 const CreateHomeScreen: React.FC<CreateHomeScreenProps> = ({
   onOpenLibrary,
+  onOpenSample,
+  sampleDisabled,
+  sampleSaved,
+  dueCardCount,
+  onStartDailyReview,
+  error,
   onOpenOtherModes,
   onNavigateToPasteJSON,
 }) => {
@@ -164,6 +137,9 @@ const CreateHomeScreen: React.FC<CreateHomeScreenProps> = ({
   const [length, setLength] = useState('400');
   const [role, setRole] = useState('やさしく導く先生');
   const [trait, setTrait] = useState('やさしくて、まなびを楽しませてくれる！');
+  const [reviewHelp, setReviewHelp] = useState(false);
+  const [manualPrompt, setManualPrompt] = useState('');
+  const targets = readingTargets(length);
   const [copied, setCopied] = useState(false);
   const [isAiPickerOpen, setIsAiPickerOpen] = useState(false);
   const [preferredAi, setPreferredAi] = useState<ExternalAiProvider | null>(() => {
@@ -203,21 +179,19 @@ const CreateHomeScreen: React.FC<CreateHomeScreenProps> = ({
 
   const copyPrompt = useCallback(async () => {
     const text = generatePrompt();
-    try {
-      await navigator.clipboard.writeText(text);
-    } catch {
-      const textarea = document.createElement('textarea');
-      textarea.value = text;
-      textarea.style.position = 'fixed';
-      textarea.style.opacity = '0';
-      document.body.appendChild(textarea);
-      textarea.focus();
-      textarea.select();
-      document.execCommand('copy');
-      textarea.remove();
+    setManualPrompt('');
+    setCopied(false);
+    if (!await copyInstructions(text)) {
+      setManualPrompt(text);
+      return;
     }
     setCopied(true);
     window.setTimeout(() => setCopied(false), 1800);
+  }, [generatePrompt]);
+
+  React.useEffect(() => {
+    setManualPrompt('');
+    setCopied(false);
   }, [generatePrompt]);
 
   const rememberExternalAi = useCallback((provider: ExternalAiProvider) => {
@@ -251,7 +225,7 @@ const CreateHomeScreen: React.FC<CreateHomeScreenProps> = ({
             decoding="async"
           />
 
-          <button type="button" className="create-home__library-button" onClick={onOpenLibrary}>
+          <button type="button" className="create-home__library-button" aria-label="本棚を開く" onClick={onOpenLibrary}>
             <BookIcon />
             <span>教材一覧</span>
           </button>
@@ -272,13 +246,31 @@ const CreateHomeScreen: React.FC<CreateHomeScreenProps> = ({
           </div>
         </section>
 
+        <nav className="readon-shortcuts" aria-label="すぐに学習">
+          <button type="button" onClick={onOpenLibrary}><BookIcon /> 教材一覧</button>
+          <button type="button" onClick={() => dueCardCount ? onStartDailyReview() : setReviewHelp(open => !open)}
+            aria-expanded={dueCardCount ? undefined : reviewHelp}>
+            <span className="readon-star" aria-hidden="true">✦</span>今日の復習
+            <span className={dueCardCount ? 'has-reviews' : ''}>{dueCardCount}枚</span>
+          </button>
+          {reviewHelp && !dueCardCount && <p role="status">今は復習の時間になったカードがありません。教材の「単語」を学習すると、次の復習日にここから始められます。</p>}
+          <button type="button" onClick={onOpenSample} className="readon-sample" disabled={sampleDisabled}>
+            <img src="/memora-world/read-v2.webp" alt="" />
+            <span><strong>{sampleSaved ? 'サンプルをもう一度読む' : 'サンプルを読む'}</strong>
+              <small>ピコと消えた星　100語・3問</small>
+            </span>
+            <span aria-hidden="true">›</span>
+          </button>
+        </nav>
+        {error && <p role="alert" className="readon-warning">{error}</p>}
+
         <section className="create-home__glass-card create-home__topic-card" aria-label="長文の内容">
           <label className="create-home__field">
             <span className="create-home__field-label"><span aria-hidden="true">★</span> テーマ</span>
             <input
               value={topic}
               onChange={(event) => setTopic(event.target.value)}
-              placeholder="例：日本のラーメン文化"
+              placeholder="空欄なら日本のラーメン文化"
               data-testid="create-topic"
             />
           </label>
@@ -288,7 +280,7 @@ const CreateHomeScreen: React.FC<CreateHomeScreenProps> = ({
             <input
               value={exampleKeyword}
               onChange={(event) => setExampleKeyword(event.target.value)}
-              placeholder="内容・使いたい単語・伝えたいポイントなど"
+              placeholder="使いたい単語や内容など"
               data-testid="create-keyword"
             />
           </label>
@@ -300,16 +292,16 @@ const CreateHomeScreen: React.FC<CreateHomeScreenProps> = ({
             <div className="create-home__select-wrap">
               <BookIcon />
               <select value={level} onChange={(event) => setLevel(event.target.value)} data-testid="create-level" title={level}>
-                {Object.entries(levelOptions).map(([value, label]) => (
+                {Object.entries(READING_LEVELS).map(([value, label]) => (
                   <option key={value} value={value}>{label}</option>
                 ))}
               </select>
             </div>
-            <small>長文の難易度を選びます</small>
+            <small>英検・CEFR・共通テスト</small>
           </label>
 
           <label className="create-home__glass-card create-home__choice-card create-home__choice-card--knowledge">
-            <span className="create-home__choice-title"><span aria-hidden="true">✦</span> テーマへの詳しさ</span>
+            <span className="create-home__choice-title"><span aria-hidden="true">✦</span> テーマの知識</span>
             <div className="create-home__select-wrap">
               <BookIcon />
               <select
@@ -331,12 +323,12 @@ const CreateHomeScreen: React.FC<CreateHomeScreenProps> = ({
             <div className="create-home__select-wrap">
               <FeatherIcon />
               <select value={length} onChange={(event) => setLength(event.target.value)} data-testid="create-length" title={`約${length}語`}>
-                {Object.entries(lengthOptions).map(([value, label]) => (
+                {Object.entries(READING_LENGTHS).map(([value, label]) => (
                   <option key={value} value={value}>{label}</option>
                 ))}
               </select>
             </div>
-            <small>おおよその単語数を選びます</small>
+            <small>本文の語数の目安です</small>
           </label>
         </section>
 
@@ -370,12 +362,21 @@ const CreateHomeScreen: React.FC<CreateHomeScreenProps> = ({
         </section>
 
         <section className="create-home__actions" aria-label="教材作成アクション">
+          <p className="readon-target" aria-live="polite">
+            <span>英文{length}語</span><span>単語 約{targets.cards}枚</span><span>確認問題 {targets.questions}問</span>
+          </p>
           <button type="button" className="create-home__action create-home__action--copy" onClick={copyPrompt} data-testid="create-copy">
             <span className="create-home__action-icon"><ClipboardIcon /></span>
-            <span className="create-home__action-copy"><strong>{copied ? '① コピーしました！' : '① コピー'}</strong><small>作成用の指示をコピー</small></span>
+            <span className="create-home__action-copy"><strong>{copied ? '① コピーしました！' : '① 指示をコピー'}</strong><small>選んだ条件で依頼文を作成</small></span>
             <span className="create-home__chevron" aria-hidden="true">›</span>
           </button>
 
+          {manualPrompt && (
+            <div className="readon-manual-copy">
+              <p role="alert">自動コピーできませんでした。下の指示文を全選択してコピーしてください。</p>
+              <textarea aria-label="手動コピー用の指示文" readOnly onFocus={event => event.target.select()} value={manualPrompt} />
+            </div>
+          )}
           <button
             type="button"
             className="create-home__action create-home__action--primary"
@@ -386,8 +387,8 @@ const CreateHomeScreen: React.FC<CreateHomeScreenProps> = ({
           >
             <span className="create-home__action-icon"><WandIcon /></span>
             <span className="create-home__action-copy">
-              <strong>② 外部で作る</strong>
-              <small>{preferredAiLabel ? `前回：${preferredAiLabel}` : 'Gemini・ChatGPT・Claude'}</small>
+              <strong>② 外部AIで生成</strong>
+              <small>{preferredAiLabel ? `前回は ${preferredAiLabel} を使用` : 'AIに指示を貼り付けて送信'}</small>
             </span>
             <span className="create-home__chevron" aria-hidden="true">›</span>
           </button>
@@ -428,7 +429,7 @@ const CreateHomeScreen: React.FC<CreateHomeScreenProps> = ({
               </div>
 
               <p className="create-home__ai-picker-note">
-                アプリが入っている場合は端末のリンク設定に従ってアプリを開き、開けない場合はWeb版を開きます。
+                ①の指示を貼り付けて送信します。回答が完成したら全文をコピーし、この画面に戻って③を押してください。
               </p>
             </div>
           )}
@@ -440,20 +441,20 @@ const CreateHomeScreen: React.FC<CreateHomeScreenProps> = ({
             data-testid="create-import"
           >
             <span className="create-home__action-icon"><ImportIcon /></span>
-            <span className="create-home__action-copy"><strong>③ 取り込み</strong><small>作った教材を貼り付け</small></span>
+            <span className="create-home__action-copy"><strong>③ 回答を取り込む</strong><small>AIの回答を全文貼り付け</small></span>
             <span className="create-home__chevron" aria-hidden="true">›</span>
           </button>
         </section>
 
         <footer className="create-home__footer">
-          <p style={{ position: 'relative', zIndex: 1, display: 'flex', flexWrap: 'wrap', justifyContent: 'center', gap: '8px 18px', fontSize: '13px' }}>
+          <p className="readon-footer-links">
             <a href="/ai.html" style={{ textDecoration: 'underline', textUnderlineOffset: '3px' }}>アプリの説明をAIに渡す</a>
             <a href="/ai-export.html" style={{ textDecoration: 'underline', textUnderlineOffset: '3px' }}>教材をClaudeに渡す</a>
           </p>
           <img className="create-home__footer-flowers" src="/create-home/footer-flowers.webp" alt="" aria-hidden="true" draggable={false} loading="lazy" decoding="async" />
           <div className="create-home__footer-note">
             <span aria-hidden="true">♢</span>
-            <span>{personalSettingsEnabled ? 'あなたのパーソナル設定は長文に反映されます' : 'パーソナル設定は現在オフです'}</span>
+            <span>{personalSettingsEnabled ? '入力済みのパーソナル設定も指示文に含まれます' : 'パーソナル設定は現在オフです'}</span>
           </div>
 
           <button

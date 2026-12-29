@@ -7,6 +7,7 @@ export interface Word {
 }
 
 export interface TranscriptEntry {
+  paragraph?: number;
   start: number;
   end: number;
   english: string;
@@ -59,6 +60,8 @@ export interface SRSState {
 
 export interface StoredMaterial {
   id: number;
+  sampleKey?: string;
+  materialKind?: 'reading' | 'other';
   name: string;
   createdAt: Date;
   thumbnail?: string;
@@ -78,9 +81,11 @@ export interface StoredMaterial {
 
 export interface StoredMaterialWithFiles {
   id: number;
+  sampleKey?: string;
+  materialKind?: 'reading' | 'other';
   name: string;
-  mediaFile: File;
-  textFile: File;
+  mediaFile?: File;
+  textFile?: File;
   createdAt: Date;
   thumbnail?: string;
   duration?: number;
@@ -98,6 +103,7 @@ export interface StoredMaterialWithFiles {
 export interface Card {
   id: string | number;
   front: string;
+  lemma?: string;
   back: string;
   pronunciation?: string;
   memo?: string;
